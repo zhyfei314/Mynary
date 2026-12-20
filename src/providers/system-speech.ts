@@ -8,7 +8,7 @@ const MAX_UTTERANCE_LENGTH = 1800;
 export class SystemSpeechProvider implements TtsProvider {
 	private voices: SpeechSynthesisVoice[] = [];
 
-	constructor() {
+	constructor(private getPreferredVoice?: (language: string) => string | undefined) {
 		this.refreshVoices();
 	}
 
@@ -51,7 +51,7 @@ export class SystemSpeechProvider implements TtsProvider {
 			await waitForVoices(synthesis);
 			voices = this.refreshVoices();
 		}
-		return selectLocalVoice(voices, language);
+		return selectLocalVoice(voices, language, this.getPreferredVoice?.(language));
 	}
 }
 
@@ -71,9 +71,13 @@ function languageMatchRank(voiceLanguage: string, requestedLanguage: string) {
 	return voiceTag.split('-')[0] === requestedTag.split('-')[0] ? 1 : 0;
 }
 
-export function selectLocalVoice(voices: readonly SpeechSynthesisVoice[], language: string) {
-	return voices
-		.filter((voice) => voice.localService)
+export function selectLocalVoice(voices: readonly SpeechSynthesisVoice[], language: string, preferredVoiceName?: string) {
+	const localVoices = voices.filter((voice) => voice.localService);
+	if (preferredVoiceName) {
+		const exact = localVoices.find((voice) => voice.name === preferredVoiceName && languageMatchRank(voice.lang, language) > 0);
+		if (exact) return exact;
+	}
+	return localVoices
 		.map((voice) => ({ voice, rank: languageMatchRank(voice.lang, language) }))
 		.filter(({ rank }) => rank > 0)
 		.sort((a, b) => b.rank - a.rank || Number(b.voice.default) - Number(a.voice.default))[0]?.voice;

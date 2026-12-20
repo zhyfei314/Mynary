@@ -24,6 +24,10 @@ export interface DictionarySettings {
 	ttsEnabled: boolean;
 	ttsAutoGenerate: boolean;
 	ttsRuntime: 'system' | 'server' | 'openai-compatible';
+	ttsSaveToVault?: boolean;
+	ttsAudioFolder?: string;
+	ttsVoiceByLanguage?: Record<string, string>;
+	ttsFallbackRuntime?: 'none' | 'server' | 'openai-compatible';
 	supertonicEndpoint: string;
 	supertonicVoice: string;
 	supertonicSteps: number;
@@ -273,7 +277,7 @@ export function migrateTemplates(templates: TemplateDefinition[]): boolean {
 	return changed;
 }
 
-export const DEFAULT_SETTINGS: DictionarySettings = { defaultLanguage: 'en', doubleClickLookup: false, languages: LANGUAGES, noteFolder: '', filenameTemplate: '{{word}}', cacheTtlDays: 7, maxCacheEntries: 100, defaultTemplateId: 'basic', templates: DEFAULT_TEMPLATES, existingNoteBehavior: 'ask', bilingualNotes: false, vocabularyFolder: 'Vocabulary', defaultVocabularyDeck: 'General', newCardsPerDay: 20, vocabularyAnswerLanguage: '', defaultVocabularyTemplateId: 'flashcard-basic', ttsEnabled: false, ttsAutoGenerate: false, ttsRuntime: 'system', supertonicEndpoint: 'http://127.0.0.1:7788/v1/tts', supertonicVoice: 'M1', supertonicSteps: 8, supertonicSpeed: 1.05, openAiTtsEndpoint: 'http://127.0.0.1:8000/v1', openAiTtsApiKey: '', openAiTtsModel: 'tts-1', openAiTtsVoice: 'alloy', openAiTtsSpeed: 1, offlineDictionaryEnabled: true, offlineDictionaryFallback: 'online', offlineDictionaryPackMode: 'auto', offlineDictionarySelectedPacks: [], offlineDictionarySourceLanguage: '', offlineDictionaryPriority: 'bilingual-first', offlineDictionarySessionOnly: false, translationEnabled: false, translationProvider: 'mtranserver', libreTranslateEndpoint: 'http://127.0.0.1:5000', libreTranslateApiKey: '', openAiCompatibleEndpoint: 'http://127.0.0.1:8000/v1', openAiCompatibleModel: '', openAiCompatibleApiKey: '', openAiCompatibleProtocol: 'chat-completions', mtranServerEnabled: false, mtranServerEndpoint: 'http://127.0.0.1:8989', mtranServerToken: '', mtranServerTimeoutMs: 15000, mtranSourceLanguage: 'current', mtranTargetLanguage: 'en', mtranTargetLanguages: {} };
+export const DEFAULT_SETTINGS: DictionarySettings = { defaultLanguage: 'en', doubleClickLookup: false, languages: LANGUAGES, noteFolder: '', filenameTemplate: '{{word}}', cacheTtlDays: 7, maxCacheEntries: 100, defaultTemplateId: 'basic', templates: DEFAULT_TEMPLATES, existingNoteBehavior: 'ask', bilingualNotes: false, vocabularyFolder: 'Vocabulary', defaultVocabularyDeck: 'General', newCardsPerDay: 20, vocabularyAnswerLanguage: '', defaultVocabularyTemplateId: 'flashcard-basic', ttsEnabled: false, ttsAutoGenerate: false, ttsRuntime: 'system', ttsSaveToVault: false, ttsAudioFolder: 'Vocabulary/Audio', ttsVoiceByLanguage: {}, ttsFallbackRuntime: 'none', supertonicEndpoint: 'http://127.0.0.1:7788/v1/tts', supertonicVoice: 'M1', supertonicSteps: 8, supertonicSpeed: 1.05, openAiTtsEndpoint: 'http://127.0.0.1:8000/v1', openAiTtsApiKey: '', openAiTtsModel: 'tts-1', openAiTtsVoice: 'alloy', openAiTtsSpeed: 1, offlineDictionaryEnabled: true, offlineDictionaryFallback: 'online', offlineDictionaryPackMode: 'auto', offlineDictionarySelectedPacks: [], offlineDictionarySourceLanguage: '', offlineDictionaryPriority: 'bilingual-first', offlineDictionarySessionOnly: false, translationEnabled: false, translationProvider: 'mtranserver', libreTranslateEndpoint: 'http://127.0.0.1:5000', libreTranslateApiKey: '', openAiCompatibleEndpoint: 'http://127.0.0.1:8000/v1', openAiCompatibleModel: '', openAiCompatibleApiKey: '', openAiCompatibleProtocol: 'chat-completions', mtranServerEnabled: false, mtranServerEndpoint: 'http://127.0.0.1:8989', mtranServerToken: '', mtranServerTimeoutMs: 15000, mtranSourceLanguage: 'current', mtranTargetLanguage: 'en', mtranTargetLanguages: {} };
 
 export function normalizeSettings(raw: unknown): DictionarySettings {
 	const data = isRecord(raw) ? raw : {};
@@ -316,6 +320,10 @@ export function normalizeSettings(raw: unknown): DictionarySettings {
 		ttsEnabled: isEnabledSetting(data.ttsEnabled),
 		ttsAutoGenerate: isEnabledSetting(data.ttsAutoGenerate),
 		ttsRuntime: data.ttsRuntime === 'server' || data.ttsRuntime === 'openai-compatible' ? data.ttsRuntime : 'system',
+		ttsSaveToVault: isEnabledSetting(data.ttsSaveToVault),
+		ttsAudioFolder: typeof data.ttsAudioFolder === 'string' && data.ttsAudioFolder.trim() ? data.ttsAudioFolder.trim() : 'Vocabulary/Audio',
+		ttsVoiceByLanguage: normalizeStringRecord(data.ttsVoiceByLanguage),
+		ttsFallbackRuntime: data.ttsFallbackRuntime === 'server' || data.ttsFallbackRuntime === 'openai-compatible' ? data.ttsFallbackRuntime : 'none',
 		supertonicEndpoint: typeof data.supertonicEndpoint === 'string' && data.supertonicEndpoint.trim() ? data.supertonicEndpoint.trim() : DEFAULT_SETTINGS.supertonicEndpoint,
 		supertonicVoice: typeof data.supertonicVoice === 'string' && data.supertonicVoice.trim() ? data.supertonicVoice.trim() : DEFAULT_SETTINGS.supertonicVoice,
 		supertonicSteps: Math.min(16, Math.max(4, Math.floor(positiveNumber(data.supertonicSteps, DEFAULT_SETTINGS.supertonicSteps)))),
@@ -424,4 +432,13 @@ function positiveNumber(value: unknown, fallback: number) {
 
 function isEnabledSetting(value: unknown) {
 	return value === true || (typeof value === 'string' && ['true', 'enabled', 'on'].includes(value.toLocaleLowerCase()));
+}
+
+function normalizeStringRecord(value: unknown): Record<string, string> {
+	if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+	const result: Record<string, string> = {};
+	for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+		if (typeof item === 'string' && item.trim()) result[key.trim().toLowerCase()] = item.trim();
+	}
+	return result;
 }
