@@ -8,7 +8,7 @@ export function renderEntry(container: HTMLElement, entry: DictionaryEntry, plug
 	const metadata = container.createDiv('mynary-entry-metadata');
 	metadata.createSpan({ text: plugin.lastLookupWasCached ? 'Cached result' : 'Fresh result' });
 	metadata.createSpan({ text: ` · ${entry.language.toUpperCase()}` });
-	if (entry.phonetics.length) renderPronunciations(container, entry.phonetics, plugin, entry.word, entry.language);
+	renderPronunciations(container, entry.phonetics, plugin, entry.word, entry.language);
 	const definitions = container.createDiv('mynary-definitions');
 	const totalDefinitions = entry.meanings.reduce((total, meaning) => total + meaning.definitions.length, 0);
 	const renderDefinitions = (limit: number) => {
@@ -86,35 +86,52 @@ function renderLinkedText(container: HTMLElement, text: string, links: NonNullab
 function renderPronunciations(container: HTMLElement, pronunciations: DictionaryEntry['phonetics'], plugin: MynaryPlugin, word: string, language: string) {
 	const section = container.createDiv('mynary-phonetics');
 	section.createEl('h3', { text: 'Pronunciation', cls: 'mynary-pronunciation-heading' });
-	const ipaSection = section.createDiv('mynary-ipa-list');
-	pronunciations.forEach((pronunciation, pronunciationIndex) => {
-		const row = ipaSection.createDiv('mynary-pronunciation');
-		row.createSpan({ text: pronunciation.text, cls: 'mynary-ipa' });
-		const audio = dedupeAudioSources(pronunciation.audio ?? []);
-		const primaryAudio = audio.filter((source) => source.provider !== 'tts');
-		const audioRow = primaryAudio.length ? row.createDiv('mynary-pronunciation-audio') : undefined;
-		if (audioRow) renderAudioPlayer(audioRow, primaryAudio, `Play pronunciation ${pronunciation.text}`);
-		const sourceUrl = primaryAudio.find((source) => source.sourceUrl)?.sourceUrl;
-		if (sourceUrl && audioRow) {
-			const safeSourceUrl = safeExternalUrl(sourceUrl);
-			if (safeSourceUrl) {
-				const sourceLink = audioRow.createEl('a', { text: 'Source', href: safeSourceUrl, cls: 'mynary-audio-source' });
-				sourceLink.target = '_blank';
-				sourceLink.rel = 'noopener noreferrer';
-			}
-		}
+	const ipaItems = pronunciations.filter((pronunciation) => {
+		const primaryAudio = dedupeAudioSources(pronunciation.audio ?? []).filter((source) => source.provider !== 'tts');
+		return Boolean(pronunciation.text.trim()) || primaryAudio.length > 0;
 	});
+	if (ipaItems.length) {
+		const ipaSection = section.createDiv('mynary-ipa-list');
+		ipaItems.forEach((pronunciation) => {
+			const row = ipaSection.createDiv('mynary-pronunciation');
+			if (pronunciation.text.trim()) row.createSpan({ text: pronunciation.text, cls: 'mynary-ipa' });
+			const audio = dedupeAudioSources(pronunciation.audio ?? []);
+			const primaryAudio = audio.filter((source) => source.provider !== 'tts');
+			const audioRow = primaryAudio.length ? row.createDiv('mynary-pronunciation-audio') : undefined;
+			if (audioRow) renderAudioPlayer(audioRow, primaryAudio, `Play pronunciation ${pronunciation.text}`);
+			const sourceUrl = primaryAudio.find((source) => source.sourceUrl)?.sourceUrl;
+			if (sourceUrl && audioRow) {
+				const safeSourceUrl = safeExternalUrl(sourceUrl);
+				if (safeSourceUrl) {
+					const sourceLink = audioRow.createEl('a', { text: 'Source', href: safeSourceUrl, cls: 'mynary-audio-source' });
+					sourceLink.target = '_blank';
+					sourceLink.rel = 'noopener noreferrer';
+				}
+			}
+		});
+	}
 	const ttsSection = section.createDiv('mynary-tts-section');
 	const createsAudio = plugin.provider.ttsCreatesAudio;
 	ttsSection.createEl('h4', { text: createsAudio ? 'TTS audio' : 'Offline system speech', cls: 'mynary-tts-heading' });
 	if (!plugin.provider.ttsAvailable) ttsSection.createDiv({ text: 'Enable offline speech in settings to read words aloud.', cls: 'mynary-tts-note' });
 	else if (!plugin.provider.ttsAvailableFor(language)) ttsSection.createDiv({ text: `No local system voice is installed for ${language.toUpperCase()}; IPA and Wiktionary audio remain available.`, cls: 'mynary-tts-note' });
 	const ttsAudio = dedupeAudioSources(pronunciations.flatMap((pronunciation) => pronunciation.audio ?? []).filter((source) => source.provider === 'tts'));
+	const hasFallback = !createsAudio && (plugin.settings.ttsFallbackRuntime ?? 'none') !== 'none';
 	const row = ttsSection.createDiv('mynary-tts-row');
 	const controls = row.createDiv('mynary-pronunciation-audio');
-	if (ttsAudio.length) renderAudioPlayer(controls, ttsAudio, `Play TTS pronunciation for ${word}`, 'Audio');
+	if (ttsAudio.length) {
+		renderAudioPlayer(controls, ttsAudio, `Play TTS pronunciation for ${word}`, 'Audio');
+		const saveSource = ttsAudio.find((source) => source.url.startsWith('blob:'));
+		if (saveSource) {
+			const saveButton = controls.createEl('button', { text: 'Save audio', cls: 'mynary-audio-save' });
+			saveButton.addEventListener('click', () => {
+				saveButton.disabled = true;
+				void plugin.saveTtsAudioToVault(word, language, saveSource).finally(() => { saveButton.disabled = false; });
+			});
+		}
+	}
 	const generate = controls.createEl('button', { text: createsAudio ? (ttsAudio.length ? 'Regenerate TTS' : 'Generate TTS') : 'Speak pronunciation', cls: 'mynary-audio-generate' });
-	const ttsSupported = plugin.provider.ttsAvailableFor(language);
+	const ttsSupported = plugin.provider.ttsAvailableFor(language) || (plugin.provider.ttsAvailable && hasFallback);
 	generate.disabled = !ttsSupported;
 	if (!plugin.provider.ttsAvailable) generate.title = 'Enable offline speech in Mynary settings first.';
 	else if (!ttsSupported) generate.title = `No local voice is installed for ${language.toUpperCase()}.`;

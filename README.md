@@ -107,4 +107,4 @@ npm run build
 
 ## License
 
-Mynary is distributed under the [MIT License](LICENSE).
+Mynary is distributed under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE).

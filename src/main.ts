@@ -5,6 +5,7 @@ import {
 	MarkdownView,
 	Menu,
 	Modal,
+	normalizePath,
 	Notice,
 	Plugin,
 	PluginSettingTab,
@@ -16,11 +17,22 @@ import {
 	TFolder,
 	WorkspaceLeaf,
 } from 'obsidian';
-import { DictionaryEntry, DictionaryPackManifest } from './types';
+import { AudioSource, DictionaryEntry, DictionaryPackManifest } from './types';
 import { DictionarySettings, isRecord, migrateTemplates, LANGUAGES, MTRAN_LANGUAGE_OPTIONS, normalizeSettings } from './settings';
 import { WiktionaryProvider } from './providers/wiktionary';
 import type { WiktionaryHttpResponse, WiktionaryRequester } from './providers/wiktionary';
 import { CacheManager } from './services/cache';
+import { addVocabularyFrontmatter, extractLegacyNotes, mergeLegacyFlashcardData, readFrontmatterNumber, readFrontmatterString, vocabularyCardFrontmatter } from './services/frontmatter-helpers';
+import { VocabularyDeckModal } from './ui/vocabulary-deck-modal';
+import {
+	DictionaryPackCatalogModal,
+	DictionaryPackManagerModal,
+	DictionaryPackUrlModal,
+	isCatalogPackOption,
+	isPackUpdateAvailable,
+	type CatalogPackOption,
+	type DictionaryPackCatalog,
+} from './ui/pack-modals';
 import { SupertonicProvider } from './providers/supertonic';
 import type { SupertonicRequester } from './providers/supertonic';
 import { OpenAiCompatibleTtsProvider } from './providers/openai-tts';
@@ -245,7 +257,7 @@ export default class MynaryPlugin extends Plugin {
 		this.registerEvent(this.app.workspace.on('editor-menu', (menu: Menu, editor: Editor) => {
 			if (!editor.getSelection().trim()) return;
 			menu.addItem((item) => item.setTitle('Lookup').setIcon('search').onClick(() => void this.lookupSelected(editor)));
-			menu.addItem((item) => item.setTitle('Read with Supertonic').setIcon('volume-2').onClick(() => void this.readSelected(editor)));
+			menu.addItem((item) => item.setTitle('Read Aloud').setIcon('volume-2').onClick(() => void this.readSelected(editor)));
 			menu.addItem((item) => item.setTitle('Translate selected text').setIcon('languages').onClick(() => void this.translateSelected(editor)));
 		}));
 		this.registerDomEvent(document, 'dblclick', (event) => {
@@ -328,7 +340,7 @@ export default class MynaryPlugin extends Plugin {
 				? new SupertonicProvider(requestSupertonic, this.settings.supertonicEndpoint, this.settings.supertonicVoice, this.settings.supertonicSteps, this.settings.supertonicSpeed)
 				: this.settings.ttsRuntime === 'openai-compatible'
 					? new OpenAiCompatibleTtsProvider(requestTtsBinary, this.settings.openAiTtsEndpoint, this.settings.openAiTtsModel, this.settings.openAiTtsVoice, this.settings.openAiTtsApiKey, this.settings.openAiTtsSpeed)
-					: new SystemSpeechProvider()
+					: new SystemSpeechProvider((language) => this.settings.ttsVoiceByLanguage?.[language.toLowerCase()])
 			: undefined;
 		const offline = this.settings.offlineDictionaryEnabled
 			? async (language: string) => {
@@ -554,24 +566,80 @@ export default class MynaryPlugin extends Plugin {
 		new DictionaryPackManagerModal(this.app, this).open();
 	}
 
+	private createFallbackTtsProvider() {
+		const fallback = this.settings.ttsFallbackRuntime ?? 'none';
+		if (fallback === 'server') {
+			return new SupertonicProvider(requestSupertonic, this.settings.supertonicEndpoint, this.settings.supertonicVoice, this.settings.supertonicSteps, this.settings.supertonicSpeed);
+		}
+		if (fallback === 'openai-compatible') {
+			return new OpenAiCompatibleTtsProvider(requestTtsBinary, this.settings.openAiTtsEndpoint, this.settings.openAiTtsModel, this.settings.openAiTtsVoice, this.settings.openAiTtsApiKey, this.settings.openAiTtsSpeed);
+		}
+		return undefined;
+	}
+
+	async saveTtsAudioToVault(word: string, language: string, source: AudioSource): Promise<string | undefined> {
+		if (!source.url.startsWith('blob:')) {
+			new Notice('Only generated server TTS audio can be saved to the vault.');
+			return undefined;
+		}
+		const folder = normalizePath((this.settings.ttsAudioFolder ?? 'Vocabulary/Audio').trim() || 'Vocabulary/Audio');
+		const parts = folder.split('/').filter(Boolean);
+		let current = '';
+		for (const part of parts) {
+			current = current ? `${current}/${part}` : part;
+			if (!this.app.vault.getAbstractFileByPath(current)) await this.app.vault.createFolder(current);
+		}
+		const ext = source.mimeType?.includes('mpeg') || source.mimeType?.includes('mp3')
+			? 'mp3'
+			: source.mimeType?.includes('ogg')
+				? 'ogg'
+				: source.mimeType?.includes('webm')
+					? 'webm'
+					: 'wav';
+		const cleanName = (value: string) => value.replace(/[\\/:*?"<>|]+/gu, '-').trim() || 'audio';
+		const filePath = normalizePath(`${folder}/${cleanName(word || 'word')}-${cleanName(language || 'en')}.${ext}`);
+		const response = await fetch(source.url);
+		const buffer = await response.arrayBuffer();
+		const existing = this.app.vault.getAbstractFileByPath(filePath);
+		if (existing instanceof TFile) {
+			await this.app.vault.modifyBinary(existing, buffer);
+		} else {
+			await this.app.vault.createBinary(filePath, buffer);
+		}
+		new Notice(`Saved TTS audio to ${filePath}`);
+		return filePath;
+	}
+
 	async generateTts(pronunciationIndex: number, word: string, language: string) {
 		if (!this.provider.ttsAvailable) { new Notice('Enable offline speech in Mynary settings first.'); return; }
-		if (!this.provider.ttsAvailableFor(language)) { new Notice(`No offline system voice is installed for ${language.toUpperCase()}.`); return; }
+		const useFallback = !this.provider.ttsCreatesAudio && !this.provider.ttsAvailableFor(language);
+		const fallbackProvider = useFallback ? this.createFallbackTtsProvider() : undefined;
+		if (!this.provider.ttsAvailableFor(language) && !fallbackProvider) {
+			new Notice(`No offline system voice is installed for ${language.toUpperCase()}.`);
+			return;
+		}
 		try {
-			if (!this.provider.ttsCreatesAudio) {
+			if (!this.provider.ttsCreatesAudio && !fallbackProvider) {
 				await this.provider.speakTts(word, language);
 				return;
 			}
-			new Notice('Preparing Supertonic audio…');
-			const source = await this.provider.synthesizeTts(word, language);
+			new Notice(fallbackProvider ? 'No local voice found; generating fallback TTS audio…' : 'Preparing TTS audio…');
+			const source = fallbackProvider
+				? await fallbackProvider.synthesize(word, language)
+				: await this.provider.synthesizeTts(word, language);
+			if (this.settings.ttsSaveToVault) {
+				await this.saveTtsAudioToVault(word, language, source);
+			}
 			if (!this.lastEntry || this.lastEntry.word !== word || this.lastEntry.language !== language) return;
-			const phonetics = this.lastEntry.phonetics.map((pronunciation, index) => index === pronunciationIndex
-				? { ...pronunciation, audio: [...(pronunciation.audio ?? []).filter((audio) => audio.provider !== 'tts'), source] }
-				: pronunciation);
+			const phonetics = this.lastEntry.phonetics.length
+				? this.lastEntry.phonetics.map((pronunciation, index) => index === pronunciationIndex
+					? { ...pronunciation, audio: [...(pronunciation.audio ?? []).filter((audio) => audio.provider !== 'tts'), source] }
+					: pronunciation)
+				: [{ text: '', audio: [source] }];
 			this.lastEntry = { ...this.lastEntry, phonetics };
 			this.notifyLookupListeners();
 		} catch (error) {
-			new Notice(error instanceof Error ? error.message : 'Could not generate Supertonic audio.');
+			new Notice(error instanceof Error ? error.message : 'Could not generate TTS audio.');
 		}
 	}
 
@@ -1334,123 +1402,12 @@ function normalizeHistory(raw: unknown): string[] {
 	return history.slice(0, 20);
 }
 
-function vocabularyCardFrontmatter(card: VocabularyCard) {
-	return {
-		'mynary-vocabulary-id': card.id,
-		'mynary-sense-index': card.senseIndex ?? null,
-		'mynary-language': card.entry.language,
-		'mynary-deck': card.deck,
-		'mynary-status': card.status,
-		'mynary-added-at': card.addedAt,
-		'mynary-due-at': card.dueAt,
-		'mynary-last-reviewed-at': card.lastReviewedAt ?? null,
-		'mynary-first-reviewed-at': card.firstReviewedAt ?? null,
-		'mynary-interval-days': card.intervalDays,
-		'mynary-ease': card.ease,
-		'mynary-repetitions': card.repetitions,
-		'mynary-learning-step': card.learningStep ?? null,
-	};
-}
-
-function addVocabularyFrontmatter(markdown: string, card: VocabularyCard) {
-	const fields = vocabularyCardFrontmatter(card);
-	const frontmatter = markdown.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u);
-	if (!frontmatter || frontmatter.index !== 0) return `---\n${Object.entries(fields).map(([key, value]) => `${key}: ${JSON.stringify(value)}`).join('\n')}\n---\n\n${markdown}`;
-	let existing = frontmatter[1] ?? '';
-	const additions: string[] = [];
-	for (const [key, value] of Object.entries(fields)) {
-		const line = `${key}: ${JSON.stringify(value)}`;
-		const fieldPattern = new RegExp(`^${key}:.*$`, 'mu');
-		if (fieldPattern.test(existing)) existing = existing.replace(fieldPattern, line);
-		else additions.push(line);
-	}
-	const updatedFrontmatter = [existing, ...additions].filter(Boolean).join('\n');
-	const afterFrontmatter = markdown.slice(frontmatter[0].length);
-	return `---\n${updatedFrontmatter}\n---\n${afterFrontmatter}`;
-}
-
-function readFrontmatterString(markdown: string, key: string) {
-	const frontmatter = markdown.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u)?.[1];
-	const line = frontmatter?.split(/\r?\n/u).find((item) => item.startsWith(`${key}:`));
-	if (!line) return undefined;
-	const value = line.slice(key.length + 1).trim();
-	try {
-		const parsed: unknown = JSON.parse(value);
-		return typeof parsed === 'string' ? parsed : undefined;
-	} catch {
-		return value || undefined;
-	}
-}
-
-function readFrontmatterNumber(markdown: string, key: string) {
-	const value = readFrontmatterString(markdown, key);
-	if (value === undefined) {
-		const frontmatter = markdown.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u)?.[1];
-		const raw = frontmatter?.split(/\r?\n/u).find((item) => item.startsWith(`${key}:`))?.slice(key.length + 1).trim();
-		if (raw === undefined || raw === 'null' || raw === '') return undefined;
-		const parsed = Number(raw);
-		return Number.isFinite(parsed) ? parsed : undefined;
-	}
-	const parsed = Number(value);
-	return Number.isFinite(parsed) ? parsed : undefined;
-}
-
 function validateHttpUrl(value: string) {
 	let url: URL;
 	try { url = new URL(value); }
 	catch { throw new Error('Enter a valid HTTP or HTTPS dictionary manifest URL.'); }
 	if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('Only HTTP and HTTPS dictionary manifest URLs are supported.');
 	return url.toString();
-}
-
-function mergeLegacyFlashcardData(entry: DictionaryEntry, markdown: string): DictionaryEntry {
-	const originalMeaning = legacyField(markdown, 1, 'Context');
-	const oldExamples = [...legacyList(legacyField(markdown, 2, 'Collocations/Phrase')), ...legacyList(legacyField(markdown, 4, 'Example'))];
-	const oldSynonyms = legacyList(legacyField(markdown, 3, 'Word Family')).flatMap((item) => item.split(/[,;]+/u).map((part) => part.trim()).filter(Boolean));
-	const ipa = markdown.match(/(?:###\s*Pronunciation\s*\n|\*\*IPA:\*\*\s*)([^\n]+)/iu)?.[1]?.trim();
-	const meanings = entry.meanings.map((meaning) => ({ ...meaning, definitions: meaning.definitions.map((definition) => ({ ...definition, examples: [...definition.examples] })) }));
-	if (originalMeaning) {
-		const existingDefinition = meanings.flatMap((meaning) => meaning.definitions).find((definition) => definition.text.trim().toLocaleLowerCase() === originalMeaning.trim().toLocaleLowerCase());
-		if (existingDefinition) existingDefinition.examples = uniqueText([...existingDefinition.examples, ...oldExamples]);
-		else meanings.push({ definitions: [{ text: originalMeaning, examples: uniqueText(oldExamples) }] });
-	} else if (oldExamples.length && meanings[0]?.definitions[0]) {
-		const firstDefinition = meanings[0].definitions[0];
-		firstDefinition.examples = uniqueText([...firstDefinition.examples, ...oldExamples]);
-	}
-	if (!meanings.length && originalMeaning) meanings.push({ definitions: [{ text: originalMeaning, examples: uniqueText(oldExamples) }] });
-	const phonetics = ipa && !entry.phonetics.some((item) => item.text === ipa) ? [...entry.phonetics, { text: ipa }] : entry.phonetics;
-	return { ...entry, meanings, phonetics, synonyms: uniqueText([...entry.synonyms, ...oldSynonyms]) };
-}
-
-function legacyField(markdown: string, index: number, label: string) {
-	const marker = new RegExp(`\\*\\*${index}\\.\\s*${label.replaceAll('/', '\\/')}\\*\\*`, 'iu');
-	const match = marker.exec(markdown);
-	if (!match || match.index === undefined) return '';
-	const start = match.index + match[0].length;
-	const tail = markdown.slice(start);
-	const nextField = tail.search(/\n\s*\*\*\d+\./u);
-	const notes = tail.search(/\n\s*##\s+Notes\b/iu);
-	const end = [nextField, notes].filter((value) => value >= 0).sort((a, b) => a - b)[0] ?? tail.length;
-	return tail.slice(0, end).replace(/^\s*\n/u, '').trim();
-}
-
-function legacyList(value: string) {
-	return value.split(/\r?\n/u).map((line) => line.replace(/^\s*(?:[-*+]\s+|\d+[.)]\s+|>\s*)/u, '').trim()).filter(Boolean);
-}
-
-function uniqueText(values: string[]) {
-	const seen = new Set<string>();
-	return values.filter((value) => {
-		const key = value.trim().toLocaleLowerCase();
-		if (!key || seen.has(key)) return false;
-		seen.add(key);
-		return true;
-	});
-}
-
-function extractLegacyNotes(markdown: string) {
-	const match = /^##\s+Notes\s*\r?\n([\s\S]*)$/imu.exec(markdown);
-	return match?.[1]?.trim() ?? '';
 }
 
 function isPackAssetFilename(value: string) {
@@ -1480,234 +1437,6 @@ function markdownFilesIn(folder: TFolder): TFile[] {
 
 async function requestDictionaryManifestUrl(app: App): Promise<string | undefined> {
 	return new Promise((resolve) => new DictionaryPackUrlModal(app, resolve).open());
-}
-
-class VocabularyDeckModal extends Modal {
-	private completed = false;
-	private select?: HTMLSelectElement;
-	private newDeck?: HTMLInputElement;
-	private templateSelect?: HTMLSelectElement;
-
-	constructor(app: App, private decks: string[], private defaultDeck: string, private templates: DictionarySettings['templates'], private defaultTemplateId: string, private resolveDeck: (choice?: { deck: string; templateId?: string }) => void, private createOnly = false) { super(app); }
-
-	onOpen() {
-		this.modalEl.addClass('mynary-vocabulary-modal');
-		this.titleEl.setText(this.createOnly ? 'Create vocabulary deck' : 'Add to vocabulary');
-		this.contentEl.createEl('p', { text: 'Choose a deck or create a nested deck using /, for example english/verbs.' });
-		if (!this.createOnly) {
-			const deckGroup = this.contentEl.createDiv('mynary-modal-field');
-			deckGroup.createEl('label', { text: 'Deck' });
-			this.select = deckGroup.createEl('select');
-			this.decks.forEach((deck) => this.select!.createEl('option', { value: deck, text: deck }));
-			this.select.value = this.decks.includes(this.defaultDeck) ? this.defaultDeck : this.decks[0] ?? 'General';
-		}
-		const deckInput = this.contentEl.createDiv('mynary-modal-field');
-		deckInput.createEl('label', { text: this.createOnly ? 'Deck name' : 'Or create a deck' });
-		this.newDeck = deckInput.createEl('input', { type: 'text', placeholder: 'New deck or subdeck (optional)' });
-		if (!this.createOnly && this.templates.length) {
-			const templateField = this.contentEl.createDiv('mynary-modal-field');
-			templateField.createEl('label', { text: 'Flashcard template' });
-			this.templateSelect = templateField.createEl('select');
-			this.templates.forEach((template) => this.templateSelect!.createEl('option', { value: template.id, text: template.name }));
-			this.templateSelect.value = this.templates.some((template) => template.id === this.defaultTemplateId) ? this.defaultTemplateId : this.templates[0]!.id;
-		}
-		const actions = this.contentEl.createDiv('mynary-modal-actions');
-		actions.createEl('button', { text: 'Cancel' }).addEventListener('click', () => this.close());
-		actions.createEl('button', { text: this.createOnly ? 'Create deck' : 'Add word', cls: 'mod-cta' }).addEventListener('click', () => this.submit());
-	}
-
-	onClose() { if (!this.completed) this.resolveDeck(); this.contentEl.empty(); }
-
-	private submit() {
-		const requested = this.newDeck?.value.trim() || this.select?.value || '';
-		const deck = requested.split('/').map((part) => part.trim()).filter(Boolean).join('/');
-		if (!deck || deck.split('/').some((part) => part === '.' || part === '..' || /[\\:*?"<>|]/u.test(part))) {
-			new Notice('Enter a valid deck name.');
-			return;
-		}
-		this.completed = true;
-		this.resolveDeck({ deck, ...(this.templateSelect?.value ? { templateId: this.templateSelect.value } : {}) });
-		this.close();
-	}
-}
-
-class DictionaryPackUrlModal extends Modal {
-	private input?: HTMLInputElement;
-
-	constructor(app: App, private resolveUrl: (url?: string) => void) { super(app); }
-
-	onOpen() {
-		this.modalEl.addClass('mynary-pack-modal');
-		this.titleEl.setText('Install offline dictionary pack');
-		this.contentEl.createEl('p', { text: 'Enter a URL to the pack manifest.json.' });
-		this.input = this.contentEl.createEl('input', { type: 'url', placeholder: 'https://example.com/manifest.json' });
-		this.input.addClass('mynary-pack-url-input');
-		const actions = this.contentEl.createDiv('mynary-modal-actions');
-		const cancel = actions.createEl('button', { text: 'Cancel' });
-		cancel.addEventListener('click', () => { this.resolveUrl(); this.close(); });
-		const install = actions.createEl('button', { text: 'Install', cls: 'mod-cta' });
-		install.addEventListener('click', () => this.submit());
-		this.input.addEventListener('keydown', (event) => { if (event.key === 'Enter') this.submit(); });
-		window.setTimeout(() => this.input?.focus(), 0);
-	}
-
-	onClose() {
-		this.resolveUrl = () => undefined;
-		this.contentEl.empty();
-	}
-
-	private submit() {
-		const value = this.input?.value.trim();
-		if (!value) return;
-		try { new URL(value); } catch { new Notice('Enter a valid manifest URL.'); return; }
-		const resolve = this.resolveUrl;
-		this.resolveUrl = () => undefined;
-		resolve(value);
-		this.close();
-	}
-}
-
-interface CatalogPackOption { id: string; kind: 'core' | 'bilingual'; language: string; targetLanguage?: string; name: string; entryCount: number; sizeBytes?: number; version: string; manifestUrl: string; indexSha256?: string; entriesSha256?: string; }
-interface DictionaryPackCatalog { format: 'mynary-pack-catalog-v1'; generatedAt: string; source: string; packs: CatalogPackOption[]; }
-
-function isCatalogPackOption(value: unknown): value is CatalogPackOption {
-	if (!isRecord(value)) return false;
-	const hasTarget = typeof value.targetLanguage === 'string' && /^[a-z]{2,3}$/u.test(value.targetLanguage) && value.targetLanguage !== value.language;
-	return typeof value.id === 'string' && /^[a-z0-9][a-z0-9._-]*$/u.test(value.id)
-		&& (value.kind === 'core' || value.kind === 'bilingual')
-		&& typeof value.language === 'string' && /^[a-z]{2,3}$/u.test(value.language)
-		&& (value.kind === 'core' ? value.targetLanguage === undefined : hasTarget)
-		&& typeof value.name === 'string' && Number.isSafeInteger(value.entryCount) && (value.entryCount as number) > 0
-		&& typeof value.version === 'string' && typeof value.manifestUrl === 'string' && /^https?:\/\//iu.test(value.manifestUrl)
-		&& (value.sizeBytes === undefined || (typeof value.sizeBytes === 'number' && Number.isFinite(value.sizeBytes) && value.sizeBytes >= 0))
-		&& (value.indexSha256 === undefined || (typeof value.indexSha256 === 'string' && /^[a-f\d]{64}$/iu.test(value.indexSha256)))
-		&& (value.entriesSha256 === undefined || (typeof value.entriesSha256 === 'string' && /^[a-f\d]{64}$/iu.test(value.entriesSha256)));
-}
-
-function isPackUpdateAvailable(installed: Partial<DictionaryPackManifest>, latest: CatalogPackOption) {
-	return latest.version !== installed.version
-		|| Boolean(latest.indexSha256 && latest.indexSha256 !== installed.indexSha256)
-		|| Boolean(latest.entriesSha256 && latest.entriesSha256 !== (installed.entriesSha256 ?? installed.sha256));
-}
-
-class DictionaryPackCatalogModal extends Modal {
-	constructor(app: App, private readonly catalog: DictionaryPackCatalog, private readonly installed: Array<DictionaryPackManifest & { storagePath: string }>, private readonly install: (url: string) => Promise<void>) { super(app); }
-
-	onOpen() {
-		this.modalEl.addClass('mynary-pack-modal');
-		this.titleEl.setText('Browse dictionary packs');
-		this.contentEl.createEl('p', { text: `Catalog updated ${this.catalog.generatedAt || 'date unknown'}. Packs are downloaded from Hugging Face and verified with SHA-256.` });
-		const filters = this.contentEl.createDiv('mynary-pack-filters');
-		const search = filters.createEl('input', { type: 'search', placeholder: 'Search languages or pack names' });
-		search.setAttribute('aria-label', 'Search dictionary packs');
-		const sourceFilter = filters.createEl('select');
-		sourceFilter.setAttribute('aria-label', 'Filter source language');
-		sourceFilter.createEl('option', { value: '', text: 'All source languages' });
-		for (const code of [...new Set(this.catalog.packs.map((pack) => pack.language))].sort()) sourceFilter.createEl('option', { value: code, text: code.toUpperCase() });
-		const targetFilter = filters.createEl('select');
-		targetFilter.setAttribute('aria-label', 'Filter target language');
-		targetFilter.createEl('option', { value: '', text: 'All targets' });
-		for (const code of [...new Set(this.catalog.packs.map((pack) => pack.targetLanguage ?? '(core)'))].sort()) targetFilter.createEl('option', { value: code, text: code === '(core)' ? 'Core packs' : code.toUpperCase() });
-		const select = this.contentEl.createEl('select');
-		select.setAttribute('aria-label', 'Available dictionary packs');
-		const status = this.contentEl.createDiv({ cls: 'mynary-pack-catalog-status' });
-		const renderOptions = () => {
-			select.empty();
-			const query = search.value.trim().toLocaleLowerCase();
-			const packs = this.catalog.packs.filter((pack) => {
-				const text = `${pack.id} ${pack.name} ${pack.language} ${pack.targetLanguage ?? 'core'}`.toLocaleLowerCase();
-				return (!query || text.includes(query)) && (!sourceFilter.value || pack.language === sourceFilter.value)
-					&& (!targetFilter.value || (targetFilter.value === '(core)' ? pack.kind === 'core' : pack.targetLanguage === targetFilter.value));
-			});
-			for (const pack of packs) {
-				const installed = this.installed.find((candidate) => candidate.id === pack.id);
-				const updateAvailable = installed && isPackUpdateAvailable(installed, pack);
-				const state = !installed ? 'Available' : updateAvailable ? 'Update available' : 'Installed';
-				const size = pack.sizeBytes ? ` · ${formatBytes(pack.sizeBytes)}` : '';
-				const direction = pack.targetLanguage ? `${pack.language.toUpperCase()} → ${pack.targetLanguage.toUpperCase()}` : `${pack.language.toUpperCase()} core`;
-				select.createEl('option', { value: pack.manifestUrl, text: `${direction} · ${pack.entryCount.toLocaleString()} entries · ${pack.version} · ${state}${size}` });
-			}
-			status.setText(packs.length ? `${packs.length} packs shown · select one to install or update.` : 'No packs match these filters.');
-		};
-		const actions = this.contentEl.createDiv('mynary-modal-actions');
-		actions.createEl('button', { text: 'Cancel' }).addEventListener('click', () => this.close());
-		const installButton = actions.createEl('button', { text: 'Install pack', cls: 'mod-cta' });
-		const updateButtonState = () => {
-			const pack = this.catalog.packs.find((candidate) => candidate.manifestUrl === select.value);
-			const installed = pack && this.installed.find((candidate) => candidate.id === pack.id);
-			const current = Boolean(pack && installed && !isPackUpdateAvailable(installed, pack));
-			installButton.setText(current ? 'Installed' : installed ? 'Update pack' : 'Install pack');
-			installButton.disabled = current || !pack;
-		};
-		select.addEventListener('change', updateButtonState);
-		const updateFilteredOptions = () => { renderOptions(); updateButtonState(); };
-		search.addEventListener('input', updateFilteredOptions);
-		sourceFilter.addEventListener('change', updateFilteredOptions);
-		targetFilter.addEventListener('change', updateFilteredOptions);
-		installButton.addEventListener('click', () => {
-			const url = select.value;
-			if (!url) return;
-			installButton.disabled = true;
-			installButton.setText('Installing…');
-			void this.install(url).finally(() => this.close());
-		});
-		renderOptions();
-		updateButtonState();
-	}
-
-	onClose() { this.contentEl.empty(); }
-}
-
-class DictionaryPackManagerModal extends Modal {
-	constructor(app: App, private readonly plugin: MynaryPlugin) { super(app); }
-
-	onOpen() {
-		this.modalEl.addClass('mynary-pack-modal');
-		this.titleEl.setText('Offline dictionaries');
-		void this.render();
-	}
-
-	onClose() { this.contentEl.empty(); }
-
-	private async render() {
-		this.contentEl.empty();
-		this.contentEl.createEl('p', { text: 'Installed packs are used before Wiktionary when offline dictionaries are enabled.' });
-		const installActions = this.contentEl.createDiv('mynary-modal-actions');
-		installActions.createEl('button', { text: 'Choose language', cls: 'mod-cta' }).addEventListener('click', () => { void this.plugin.installDictionaryPackFromCatalog(() => { void this.render(); }); });
-		installActions.createEl('button', { text: 'Install from URL' }).addEventListener('click', () => { void this.plugin.installDictionaryPackFromUrl(() => { void this.render(); }); });
-		const list = this.contentEl.createDiv('mynary-pack-manager');
-		new Setting(list).setName('Installed dictionaries').setHeading();
-		const packs = await this.plugin.getInstalledDictionaryPacks();
-		let catalog: DictionaryPackCatalog | undefined;
-		try { catalog = await this.plugin.getDictionaryPackCatalog(); } catch { /* Keep the installed pack controls available while offline. */ }
-		if (!packs.length) {
-			list.createDiv({ cls: 'mynary-empty', text: 'No offline dictionary packs installed.' });
-			return;
-		}
-		for (const pack of packs) {
-			const row = list.createDiv('mynary-pack-row');
-			const details = row.createDiv('mynary-pack-details');
-			details.createEl('strong', { text: pack.name || pack.id });
-			const mode = this.plugin.settings.offlineDictionaryPackMode ?? 'auto';
-			const selectedIds = new Set(this.plugin.settings.offlineDictionarySelectedPacks ?? []);
-			const active = this.plugin.settings.offlineDictionaryEnabled !== false && (
-				mode === 'custom'
-					? selectedIds.has(pack.id)
-					: pack.kind === 'core' || pack.targetLanguage === this.plugin.settings.defaultLanguage
-			);
-			const latest = catalog?.packs.find((candidate) => candidate.id === pack.id);
-			const packState = !pack.filesReady ? 'Files missing; reinstall this pack'
-				: !catalog ? 'Catalog unavailable; update status unknown'
-					: !latest ? 'No longer published; installed copy remains usable'
-						: isPackUpdateAvailable(pack, latest) ? 'Update available' : 'Up to date';
-			details.createDiv({ text: `${pack.language.toUpperCase()}${pack.targetLanguage ? ` → ${pack.targetLanguage.toUpperCase()}` : ' · core'} · ${pack.entryCount.toLocaleString()} entries · ${pack.version}${active ? ' · Used for current lookup language' : ''} · ${packState}` });
-			const actions = row.createDiv('mynary-pack-actions');
-			const updateButton = actions.createEl('button', { text: latest && isPackUpdateAvailable(pack, latest) ? 'Update' : 'Check for updates' });
-			updateButton.setAttribute('aria-label', `Check ${pack.name} for updates`);
-			updateButton.addEventListener('click', () => void this.plugin.updateDictionaryPack(pack));
-			actions.createEl('button', { text: 'Remove' }).addEventListener('click', () => void this.plugin.removeDictionaryPack(pack.id, pack.storagePath).then(() => this.render()));
-		}
-	}
 }
 
 export class DictionaryView extends ItemView {
@@ -2014,13 +1743,26 @@ class DictionarySettingTab extends PluginSettingTab {
 				this.display();
 			}));
 		new Setting(tts).setName('Auto-generate TTS audio').setDesc('Creates and attaches audio during lookup. Available with a server TTS runtime.').addToggle((toggle) => { toggle.setValue(this.plugin.settings.ttsAutoGenerate).setDisabled(this.plugin.settings.ttsRuntime === 'system').onChange((value) => { this.plugin.settings.ttsAutoGenerate = value; this.plugin.rebuildProvider(); void this.plugin.saveSettings(); }); });
+		new Setting(tts).setName('Save server TTS audio to vault').setDesc('Automatically save generated audio from Supertonic or OpenAI-compatible TTS into the vault. System voices cannot be exported to audio files.').addToggle((toggle) => { toggle.setValue(Boolean(this.plugin.settings.ttsSaveToVault)).onChange((value) => { this.plugin.settings.ttsSaveToVault = value; void this.plugin.saveSettings(); }); });
+		new Setting(tts).setName('TTS audio folder').setDesc('Vault folder used when saving server TTS audio files.').addText((text) => text.setPlaceholder('Vocabulary/Audio').setValue(this.plugin.settings.ttsAudioFolder ?? 'Vocabulary/Audio').onChange((value) => { this.plugin.settings.ttsAudioFolder = value.trim() || 'Vocabulary/Audio'; void this.plugin.saveSettings(); }));
 		if (this.plugin.settings.ttsRuntime === 'system') {
 			new Setting(tts).setName('System voices on this device').setDesc(systemSpeechSetupInstructions(Platform)).addButton((button) => button.setButtonText('Refresh voices').onClick(() => {
 				if (!hasSpeechSynthesis()) { new Notice('This Obsidian app does not expose system speech synthesis. Update Obsidian or use a server runtime.'); return; }
 				const voices = this.plugin.provider.refreshLocalTtsVoices();
 				const summary = voices.length ? voices.map((voice) => `${voice.name} (${voice.lang})`).join(', ') : 'No local voices are currently exposed to Obsidian.';
 				new Notice(summary, 8000);
+			})).addButton((button) => button.setButtonText('Preview').onClick(() => {
+				void this.plugin.generateTts(0, 'Hello', this.plugin.activeLanguage);
 			}));
+			new Setting(tts).setName('Fallback when system voice is missing').setDesc('Use a configured server TTS runtime if no local voice is installed for the lookup language.').addDropdown((dropdown) => dropdown
+				.addOption('none', 'None')
+				.addOption('server', 'Local Supertonic server')
+				.addOption('openai-compatible', 'OpenAI-compatible TTS server')
+				.setValue(this.plugin.settings.ttsFallbackRuntime ?? 'none')
+				.onChange((value) => {
+					this.plugin.settings.ttsFallbackRuntime = value === 'server' || value === 'openai-compatible' ? value : 'none';
+					void this.plugin.saveSettings();
+				}));
 		}
 		if (this.plugin.settings.ttsRuntime === 'server') {
 			new Setting(tts).setName('Supertonic endpoint').setDesc('Used only by the local Supertonic server runtime.').addText((text) => text.setValue(this.plugin.settings.supertonicEndpoint).onChange((value) => { this.plugin.settings.supertonicEndpoint = value.trim() || 'http://127.0.0.1:7788/v1/tts'; this.plugin.rebuildProvider(); void this.plugin.saveSettings(); }));
