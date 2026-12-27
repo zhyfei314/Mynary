@@ -2,7 +2,7 @@
 
 Look up words in Obsidian, save definitions as notes, and study them as flashcards. Mynary uses Wiktionary by default and can also use optional local dictionary packs, translation, and speech services.
 
-Target release: **1.4.1**.
+Target release: **1.5.1**.
 
 ## Install
 
