@@ -1,6 +1,6 @@
 import type { DictionarySettings } from '../settings';
 import type { DictionaryEntry } from '../types';
-import { renderTemplate } from './renderer';
+import { renderTemplate, type TemplateContext } from './renderer';
 import { updateManagedSection } from './sections';
 
 export interface NoteVault<TFile = unknown> {
@@ -11,14 +11,19 @@ export interface NoteVault<TFile = unknown> {
 	modify(file: TFile, content: string): Promise<void>;
 }
 
-export async function createVocabularyNoteInVault<TFile>(vault: NoteVault<TFile>, entry: DictionaryEntry, settings: DictionarySettings, templateId = settings.defaultTemplateId, confirmReplace: () => Promise<boolean> = async () => true, context: { targetLanguage?: string } = {}): Promise<TFile> {
+export async function createVocabularyNoteInVault<TFile>(vault: NoteVault<TFile>, entry: DictionaryEntry, settings: DictionarySettings, templateId = settings.defaultTemplateId, confirmReplace: () => Promise<boolean> = async () => true, context: TemplateContext = {}): Promise<TFile> {
 	const template = settings.templates.find((item) => item.id === templateId) ?? settings.templates[0];
 	if (!template) throw new Error('No vocabulary template is configured.');
 	const rendered = renderTemplate(entry, template.content, context);
+	const contextBlock = context.contextSentence && !/\{\{\s*context\s*\}\}/i.test(template.content)
+		? `\n\n## Context\n\n> ${context.contextSentence}${context.sourceNote ? `\n>\n> Source: ${context.sourceNote}` : ''}`
+		: context.sourceNote && !/\{\{\s*(?:sourceNote|source_note)\s*\}\}/i.test(template.content)
+			? `\n\nSource: ${context.sourceNote}`
+			: '';
 	const translations = settings.bilingualNotes && entry.translations.length
 		? `\n\n## Translation${context.targetLanguage ? ` (${context.targetLanguage.toUpperCase()})` : ''}\n\n${entry.translations.map((item) => `- ${item.word}`).join('\n')}`
 		: '';
-	const generated = `${rendered}${translations}`;
+	const generated = `${rendered}${contextBlock}${translations}`;
 	const content = settings.existingNoteBehavior === 'update-section' ? updateManagedSection('', generated) : generated;
 	const filename = renderTemplate(entry, settings.filenameTemplate, context).replace(/[\\/:*?"<>|]/g, '-').trim() || entry.word;
 	const folder = normalizeVaultPath(settings.noteFolder.trim());

@@ -1,6 +1,6 @@
 {
 	"name": "mynary-dictionary",
-	"version": "1.4.1",
+	"version": "1.5.0",
 	"description": "Wiktionary dictionary lookup and personalized vocabulary notes for Obsidian.",
 	"main": "main.js",
 	"type": "module",

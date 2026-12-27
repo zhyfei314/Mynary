@@ -41,7 +41,7 @@ export default defineConfig(
 			'obsidianmd/ui/sentence-case': ['warn', {
 				enforceCamelCaseLower: true,
 				brands: ['Anki', 'Mynary', 'MTranServer', 'Obsidian', 'Supertonic', 'Wiktionary', 'Hugging Face', 'Markdown'],
-				acronyms: ['HTTP', 'SHA-256', 'TTS', 'TTL', 'URL'],
+				acronyms: ['CSV', 'HTML', 'HTTP', 'IPA', 'JSON', 'SHA-256', 'TTS', 'TTL', 'URL'],
 				ignoreWords: ['English', 'Vietnamese'],
 			}],
 		},

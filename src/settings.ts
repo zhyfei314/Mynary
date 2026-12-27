@@ -18,6 +18,14 @@ export interface DictionarySettings {
 	vocabularyFolder?: string;
 	defaultVocabularyDeck?: string;
 	newCardsPerDay?: number;
+	vocabularyRetentionTarget?: number;
+	vocabularyLearningSteps?: string;
+	ankiExportRichHtml?: boolean;
+	ankiExportIncludeAudio?: boolean;
+	ankiExportIncludeTts?: boolean;
+	highlightKnownWords?: boolean;
+	batchOnlineLimit?: number;
+	batchOnlineDelayMs?: number;
 	vocabularyAnswerLanguage?: string;
 	defaultVocabularyTemplateId?: string;
 	vocabularyDecks?: string[];
@@ -44,6 +52,8 @@ export interface DictionarySettings {
 	offlineDictionarySourceLanguage?: string;
 	offlineDictionaryPriority?: 'bilingual-first' | 'input-language' | 'alphabetical';
 	offlineDictionarySessionOnly?: boolean;
+	offlineFuzzySearch?: boolean;
+	offlineSearchAutocomplete?: boolean;
 	translationEnabled: boolean;
 	translationProvider: 'mtranserver' | 'libretranslate' | 'openai-compatible';
 	libreTranslateEndpoint: string;
@@ -277,7 +287,7 @@ export function migrateTemplates(templates: TemplateDefinition[]): boolean {
 	return changed;
 }
 
-export const DEFAULT_SETTINGS: DictionarySettings = { defaultLanguage: 'en', doubleClickLookup: false, languages: LANGUAGES, noteFolder: '', filenameTemplate: '{{word}}', cacheTtlDays: 7, maxCacheEntries: 100, defaultTemplateId: 'basic', templates: DEFAULT_TEMPLATES, existingNoteBehavior: 'ask', bilingualNotes: false, vocabularyFolder: 'Vocabulary', defaultVocabularyDeck: 'General', newCardsPerDay: 20, vocabularyAnswerLanguage: '', defaultVocabularyTemplateId: 'flashcard-basic', ttsEnabled: false, ttsAutoGenerate: false, ttsRuntime: 'system', ttsSaveToVault: false, ttsAudioFolder: 'Vocabulary/Audio', ttsVoiceByLanguage: {}, ttsFallbackRuntime: 'none', supertonicEndpoint: 'http://127.0.0.1:7788/v1/tts', supertonicVoice: 'M1', supertonicSteps: 8, supertonicSpeed: 1.05, openAiTtsEndpoint: 'http://127.0.0.1:8000/v1', openAiTtsApiKey: '', openAiTtsModel: 'tts-1', openAiTtsVoice: 'alloy', openAiTtsSpeed: 1, offlineDictionaryEnabled: true, offlineDictionaryFallback: 'online', offlineDictionaryPackMode: 'auto', offlineDictionarySelectedPacks: [], offlineDictionarySourceLanguage: '', offlineDictionaryPriority: 'bilingual-first', offlineDictionarySessionOnly: false, translationEnabled: false, translationProvider: 'mtranserver', libreTranslateEndpoint: 'http://127.0.0.1:5000', libreTranslateApiKey: '', openAiCompatibleEndpoint: 'http://127.0.0.1:8000/v1', openAiCompatibleModel: '', openAiCompatibleApiKey: '', openAiCompatibleProtocol: 'chat-completions', mtranServerEnabled: false, mtranServerEndpoint: 'http://127.0.0.1:8989', mtranServerToken: '', mtranServerTimeoutMs: 15000, mtranSourceLanguage: 'current', mtranTargetLanguage: 'en', mtranTargetLanguages: {} };
+export const DEFAULT_SETTINGS: DictionarySettings = { defaultLanguage: 'en', doubleClickLookup: false, languages: LANGUAGES, noteFolder: '', filenameTemplate: '{{word}}', cacheTtlDays: 7, maxCacheEntries: 100, defaultTemplateId: 'basic', templates: DEFAULT_TEMPLATES, existingNoteBehavior: 'ask', bilingualNotes: false, vocabularyFolder: 'Vocabulary', defaultVocabularyDeck: 'General', newCardsPerDay: 20, vocabularyRetentionTarget: 0.9, vocabularyLearningSteps: '1, 10', ankiExportRichHtml: true, ankiExportIncludeAudio: true, ankiExportIncludeTts: true, highlightKnownWords: false, batchOnlineLimit: 15, batchOnlineDelayMs: 600, vocabularyAnswerLanguage: '', defaultVocabularyTemplateId: 'flashcard-basic', ttsEnabled: false, ttsAutoGenerate: false, ttsRuntime: 'system', ttsSaveToVault: false, ttsAudioFolder: 'Vocabulary/Audio', ttsVoiceByLanguage: {}, ttsFallbackRuntime: 'none', supertonicEndpoint: 'http://127.0.0.1:7788/v1/tts', supertonicVoice: 'M1', supertonicSteps: 8, supertonicSpeed: 1.05, openAiTtsEndpoint: 'http://127.0.0.1:8000/v1', openAiTtsApiKey: '', openAiTtsModel: 'tts-1', openAiTtsVoice: 'alloy', openAiTtsSpeed: 1, offlineDictionaryEnabled: true, offlineDictionaryFallback: 'online', offlineDictionaryPackMode: 'auto', offlineDictionarySelectedPacks: [], offlineDictionarySourceLanguage: '', offlineDictionaryPriority: 'bilingual-first', offlineDictionarySessionOnly: false, offlineFuzzySearch: true, offlineSearchAutocomplete: true, translationEnabled: false, translationProvider: 'mtranserver', libreTranslateEndpoint: 'http://127.0.0.1:5000', libreTranslateApiKey: '', openAiCompatibleEndpoint: 'http://127.0.0.1:8000/v1', openAiCompatibleModel: '', openAiCompatibleApiKey: '', openAiCompatibleProtocol: 'chat-completions', mtranServerEnabled: false, mtranServerEndpoint: 'http://127.0.0.1:8989', mtranServerToken: '', mtranServerTimeoutMs: 15000, mtranSourceLanguage: 'current', mtranTargetLanguage: 'en', mtranTargetLanguages: {} };
 
 export function normalizeSettings(raw: unknown): DictionarySettings {
 	const data = isRecord(raw) ? raw : {};
@@ -314,6 +324,14 @@ export function normalizeSettings(raw: unknown): DictionarySettings {
 		vocabularyFolder: typeof data.vocabularyFolder === 'string' && data.vocabularyFolder.trim() ? data.vocabularyFolder.trim() : 'Vocabulary',
 		defaultVocabularyDeck: typeof data.defaultVocabularyDeck === 'string' && data.defaultVocabularyDeck.trim() ? data.defaultVocabularyDeck.trim() : 'General',
 		newCardsPerDay: Math.min(200, Math.max(1, Math.floor(positiveNumber(data.newCardsPerDay, 20)))),
+		vocabularyRetentionTarget: Math.min(0.98, Math.max(0.7, positiveNumber(data.vocabularyRetentionTarget, 0.9))),
+		vocabularyLearningSteps: typeof data.vocabularyLearningSteps === 'string' && data.vocabularyLearningSteps.trim() ? data.vocabularyLearningSteps.trim() : '1, 10',
+		ankiExportRichHtml: data.ankiExportRichHtml !== false,
+		ankiExportIncludeAudio: data.ankiExportIncludeAudio !== false,
+		ankiExportIncludeTts: data.ankiExportIncludeTts !== false,
+		highlightKnownWords: data.highlightKnownWords === true,
+		batchOnlineLimit: Math.min(100, Math.max(1, Math.floor(positiveNumber(data.batchOnlineLimit, 15)))),
+		batchOnlineDelayMs: Math.min(5000, Math.max(100, Math.floor(positiveNumber(data.batchOnlineDelayMs, 600)))),
 		vocabularyAnswerLanguage: typeof data.vocabularyAnswerLanguage === 'string' && MTRAN_LANGUAGE_OPTIONS.some((language) => language.code === data.vocabularyAnswerLanguage) ? data.vocabularyAnswerLanguage : '',
 		defaultVocabularyTemplateId: normalizeDefaultFlashcardTemplateId(data.defaultVocabularyTemplateId, templates),
 		vocabularyDecks: Array.isArray(data.vocabularyDecks) ? [...new Set(data.vocabularyDecks.filter((deck): deck is string => typeof deck === 'string').map((deck) => deck.trim()).filter(Boolean))] : ['General'],
@@ -342,6 +360,8 @@ export function normalizeSettings(raw: unknown): DictionarySettings {
 		offlineDictionarySourceLanguage: typeof data.offlineDictionarySourceLanguage === 'string' ? data.offlineDictionarySourceLanguage.trim().toLowerCase() : '',
 		offlineDictionaryPriority: data.offlineDictionaryPriority === 'input-language' || data.offlineDictionaryPriority === 'alphabetical' ? data.offlineDictionaryPriority : 'bilingual-first',
 		offlineDictionarySessionOnly: data.offlineDictionarySessionOnly === true,
+		offlineFuzzySearch: data.offlineFuzzySearch !== false,
+		offlineSearchAutocomplete: data.offlineSearchAutocomplete !== false,
 		translationEnabled,
 		translationProvider,
 		libreTranslateEndpoint: normalizeEndpoint(data.libreTranslateEndpoint, DEFAULT_SETTINGS.libreTranslateEndpoint),

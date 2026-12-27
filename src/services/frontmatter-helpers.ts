@@ -12,6 +12,7 @@ export function vocabularyCardFrontmatter(card: VocabularyCard) {
 		'mynary-due-at': card.dueAt,
 		'mynary-last-reviewed-at': card.lastReviewedAt ?? null,
 		'mynary-first-reviewed-at': card.firstReviewedAt ?? null,
+		'mynary-buried-until': card.buriedUntil ?? null,
 		'mynary-interval-days': card.intervalDays,
 		'mynary-ease': card.ease,
 		'mynary-repetitions': card.repetitions,

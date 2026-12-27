@@ -1,5 +1,6 @@
 import type { AudioSource } from '../types';
 import type { TtsProvider } from './supertonic';
+import { resolveSpeechLanguage } from '../utils/language-detect';
 
 const VOICE_DISCOVERY_TIMEOUT_MS = 8000;
 const MAX_UTTERANCE_LENGTH = 1800;
@@ -31,13 +32,22 @@ export class SystemSpeechProvider implements TtsProvider {
 	async speak(text: string, language: string) {
 		const synthesis = getSpeechSynthesis();
 		if (!synthesis) throw new Error('System speech is unavailable in this Obsidian app. Update Obsidian and try again.');
-		const voice = await this.findVoice(language, synthesis);
-		if (!voice) throw new Error(noVoiceMessage(language));
+		const resolvedLang = resolveSpeechLanguage(text, language).language;
+		let voice = await this.findVoice(resolvedLang, synthesis);
+		if (!voice && resolvedLang !== language) {
+			voice = await this.findVoice(language, synthesis);
+		}
+		if (!voice) {
+			// Fall back to any default/available local voice or let the OS engine select one
+			// instead of hard-blocking playback when the exact locale isn't exposed.
+			const allVoices = this.refreshVoices();
+			voice = allVoices.find((candidate) => candidate.default) ?? allVoices[0];
+		}
 		const chunks = splitForSpeech(text);
 		if (!chunks.length) return;
 		synthesis.cancel();
 		for (const chunk of chunks) {
-			await speakChunk(synthesis, chunk, voice);
+			await speakChunk(synthesis, chunk, voice, resolvedLang);
 		}
 	}
 
@@ -130,15 +140,19 @@ function splitForSpeech(text: string) {
 	return chunks;
 }
 
-function speakChunk(synthesis: SpeechSynthesis, text: string, voice: SpeechSynthesisVoice) {
+function speakChunk(synthesis: SpeechSynthesis, text: string, voice: SpeechSynthesisVoice | undefined, fallbackLang: string) {
 	return new Promise<void>((resolve, reject) => {
 		const utterance = new SpeechSynthesisUtterance(text);
-		utterance.voice = voice;
-		utterance.lang = voice.lang;
+		if (voice) {
+			utterance.voice = voice;
+			utterance.lang = voice.lang;
+		} else {
+			utterance.lang = fallbackLang;
+		}
 		utterance.onend = () => resolve();
 		utterance.onerror = (event) => {
 			if (event.error === 'canceled' || event.error === 'interrupted') reject(new Error('Speech was stopped.'));
-			else reject(new Error(`The ${voice.name || voice.lang} system voice failed to speak. Check that the voice is installed and available offline.`));
+			else reject(new Error(`The ${voice?.name || voice?.lang || fallbackLang} system voice failed to speak. Check that the voice is installed and available offline.`));
 		};
 		synthesis.speak(utterance);
 	});

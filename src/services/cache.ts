@@ -4,6 +4,16 @@ import { isRecord } from '../settings';
 import type { DictionarySettings } from '../settings';
 
 export interface CacheEntry { key: string; entry: DictionaryEntry; createdAt: number; expiresAt: number; }
+
+export interface CacheStats {
+	count: number;
+	expiredCount: number;
+	totalBytes: number;
+	byLanguage: Record<string, number>;
+	oldestCreatedAt?: number;
+	newestCreatedAt?: number;
+}
+
 export class CacheManager {
 	private entries: Record<string, CacheEntry> = {};
 	private ready: Promise<void>;
@@ -31,6 +41,75 @@ export class CacheManager {
 			.map((item) => item.entry.word)
 			.filter((word, index, words) => words.indexOf(word) === index)
 			.slice(0, limit);
+	}
+	async getStats(now = Date.now()): Promise<CacheStats> {
+		await this.ready;
+		const values = Object.values(this.entries);
+		const byLanguage: Record<string, number> = {};
+		let expiredCount = 0;
+		let oldestCreatedAt: number | undefined;
+		let newestCreatedAt: number | undefined;
+		for (const item of values) {
+			if (item.expiresAt <= now) expiredCount++;
+			const lang = item.entry.language.toLowerCase();
+			byLanguage[lang] = (byLanguage[lang] ?? 0) + 1;
+			if (oldestCreatedAt === undefined || item.createdAt < oldestCreatedAt) oldestCreatedAt = item.createdAt;
+			if (newestCreatedAt === undefined || item.createdAt > newestCreatedAt) newestCreatedAt = item.createdAt;
+		}
+		let totalBytes = 0;
+		try {
+			totalBytes = new TextEncoder().encode(JSON.stringify(this.entries)).byteLength;
+		} catch {
+			totalBytes = 0;
+		}
+		return {
+			count: values.length,
+			expiredCount,
+			totalBytes,
+			byLanguage,
+			...(oldestCreatedAt === undefined ? {} : { oldestCreatedAt }),
+			...(newestCreatedAt === undefined ? {} : { newestCreatedAt }),
+		};
+	}
+	async pruneExpired(now = Date.now()): Promise<number> {
+		await this.ready;
+		let removed = 0;
+		for (const [key, item] of Object.entries(this.entries)) {
+			if (item.expiresAt <= now) {
+				delete this.entries[key];
+				removed++;
+			}
+		}
+		if (removed > 0) await this.persist();
+		return removed;
+	}
+	async clearByLanguage(language: string): Promise<number> {
+		await this.ready;
+		const target = language.trim().toLowerCase();
+		if (!target) return 0;
+		let removed = 0;
+		for (const [key, item] of Object.entries(this.entries)) {
+			if (item.entry.language.toLowerCase() === target) {
+				delete this.entries[key];
+				removed++;
+			}
+		}
+		if (removed > 0) await this.persist();
+		return removed;
+	}
+	async clearOlderThan(days: number, now = Date.now()): Promise<number> {
+		await this.ready;
+		if (!Number.isFinite(days) || days < 0) return 0;
+		const cutoff = now - days * 86_400_000;
+		let removed = 0;
+		for (const [key, item] of Object.entries(this.entries)) {
+			if (item.createdAt < cutoff) {
+				delete this.entries[key];
+				removed++;
+			}
+		}
+		if (removed > 0) await this.persist();
+		return removed;
 	}
 	async set(key: string, entry: DictionaryEntry) {
 		await this.ready;

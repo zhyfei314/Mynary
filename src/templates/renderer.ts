@@ -1,6 +1,12 @@
 import { DictionaryEntry } from '../types';
 
-export function renderTemplate(entry: DictionaryEntry, template: string, context: { targetLanguage?: string } = {}): string {
+export interface TemplateContext {
+	targetLanguage?: string;
+	contextSentence?: string;
+	sourceNote?: string;
+}
+
+export function renderTemplate(entry: DictionaryEntry, template: string, context: TemplateContext = {}): string {
 	const definitions = entry.meanings.flatMap((meaning) => meaning.definitions.map(renderDefinitionMarkdown));
 	const examples = entry.meanings.flatMap((meaning) => meaning.definitions.flatMap((definition) => definition.examples));
 	const meaningsMarkdown = entry.meanings.map((meaning) => {
@@ -20,6 +26,8 @@ export function renderTemplate(entry: DictionaryEntry, template: string, context
 		definitions: definitions.join('\n'),
 		example: examples[0] ?? '',
 		examples: examples.join('\n'),
+		context: context.contextSentence ?? '',
+		sourceNote: context.sourceNote ?? '',
 		translation: entry.translations.map((translation) => translation.word).join(', '),
 		translations: entry.translations.map((translation) => `${translation.languageName ?? translation.languageCode ?? translation.language ?? ''}: ${translation.word}`).join('\n'),
 		synonyms: entry.synonyms.join(', '),
@@ -41,6 +49,7 @@ export function renderTemplate(entry: DictionaryEntry, template: string, context
 		lookup_date: 'lookupDate',
 		source_language: 'sourceLanguage',
 		target_language: 'targetLanguage',
+		source_note: 'sourceNote',
 		definitions_markdown: 'definitionsMarkdown',
 		examples_markdown: 'examplesMarkdown',
 		translations_markdown: 'translationsMarkdown',
@@ -48,8 +57,54 @@ export function renderTemplate(entry: DictionaryEntry, template: string, context
 	};
 	const lookup = new Map(Object.entries(values).map(([key, value]) => [key.toLocaleLowerCase(), value]));
 	const resolve = (key: string) => lookup.get((aliases[key.toLocaleLowerCase()] ?? key).toLocaleLowerCase()) ?? '';
-	const withConditionals = renderConditionalBlocks(template, (key) => Boolean(resolve(key).trim()));
+
+	const withLoops = renderLoopBlocks(template, entry, examples, definitions);
+	const withConditionals = renderConditionalBlocks(withLoops, (key) => Boolean(resolve(key).trim()));
 	return withConditionals.replace(/\{\{\s*([\w]+)\s*\}\}/g, (_match, key: string) => resolve(key));
+}
+
+function renderLoopBlocks(
+	template: string,
+	entry: DictionaryEntry,
+	examples: string[],
+	definitions: string[],
+): string {
+	return template.replace(/\{\{\s*#each\s+([\w]+)\s*\}\}([\s\S]*?)\{\{\s*\/each\s*\}\}/gi, (_match, rawName: string, body: string) => {
+		const name = rawName.toLocaleLowerCase();
+		if (name === 'examples') {
+			return examples.map((item, i) => interpolateItem(body, { item, index: String(i + 1) })).join('');
+		}
+		if (name === 'definitions') {
+			return definitions.map((item, i) => interpolateItem(body, { item, index: String(i + 1) })).join('');
+		}
+		if (name === 'synonyms') {
+			return entry.synonyms.map((item, i) => interpolateItem(body, { item, index: String(i + 1) })).join('');
+		}
+		if (name === 'antonyms') {
+			return entry.antonyms.map((item, i) => interpolateItem(body, { item, index: String(i + 1) })).join('');
+		}
+		if (name === 'phonetics') {
+			return entry.phonetics.map((p, i) => interpolateItem(body, { item: p.text, text: p.text, type: p.type ?? '', index: String(i + 1) })).join('');
+		}
+		if (name === 'translations') {
+			return entry.translations.map((t, i) => {
+				const lang = t.languageName ?? t.languageCode ?? t.language ?? '';
+				return interpolateItem(body, { item: lang ? `${lang}: ${t.word}` : t.word, word: t.word, language: lang, sense: t.sense ?? '', index: String(i + 1) });
+			}).join('');
+		}
+		if (name === 'meanings') {
+			return entry.meanings.map((m, i) => {
+				const defs = m.definitions.map((d) => renderDefinitionMarkdown(d)).join('\n');
+				return interpolateItem(body, { item: defs, partOfSpeech: m.partOfSpeech ?? '', definitions: defs, index: String(i + 1) });
+			}).join('');
+		}
+		return '';
+	});
+}
+
+function interpolateItem(body: string, fields: Record<string, string>): string {
+	const map = new Map(Object.entries(fields).map(([k, v]) => [k.toLocaleLowerCase(), v]));
+	return body.replace(/\{\{\s*([\w]+)\s*\}\}/g, (_m, key: string) => map.get(key.toLocaleLowerCase()) ?? '');
 }
 
 function renderDefinitionMarkdown(definition: DictionaryEntry['meanings'][number]['definitions'][number]) {
@@ -87,32 +142,48 @@ function renderConditionalBlocks(template: string, isTruthy: (key: string) => bo
 	return parseConditionalBlock(template, 0, false, isTruthy).text;
 }
 
-function parseConditionalBlock(template: string, position: number, stopAtClose: boolean, isTruthy: (key: string) => boolean): { text: string; index: number } {
-	const tokens = /\{\{\s*(#if|\/if)\s*([\w]+)?\s*\}\}/gi;
+function parseConditionalBlock(template: string, position: number, stopAtClose: boolean, isTruthy: (key: string) => boolean): { text: string; index: number; falseText?: string } {
+	const tokens = /\{\{\s*(#if|else|\/if)\s*([\w]+)?\s*\}\}/gi;
 	tokens.lastIndex = position;
-	let output = '';
+	let trueBranch = '';
+	let falseBranch = '';
+	let inElse = false;
 	let cursor = position;
 	let match: RegExpExecArray | null;
+	const append = (chunk: string) => {
+		if (inElse) falseBranch += chunk;
+		else trueBranch += chunk;
+	};
 	while ((match = tokens.exec(template))) {
-		output += template.slice(cursor, match.index);
+		append(template.slice(cursor, match.index));
 		const type = (match[1] ?? '').toLocaleLowerCase();
-		if (type === '/if') {
-			if (!stopAtClose) {
-				output += match[0];
+		if (type === 'else') {
+			if (!stopAtClose || inElse) {
+				append(match[0]);
 				cursor = tokens.lastIndex;
 				continue;
 			}
-			return { text: output, index: tokens.lastIndex };
+			inElse = true;
+			cursor = tokens.lastIndex;
+			continue;
+		}
+		if (type === '/if') {
+			if (!stopAtClose) {
+				append(match[0]);
+				cursor = tokens.lastIndex;
+				continue;
+			}
+			return { text: trueBranch, index: tokens.lastIndex, ...(inElse ? { falseText: falseBranch } : {}) };
 		}
 		const nested = parseConditionalBlock(template, tokens.lastIndex, true, isTruthy);
 		if (nested.index === template.length && !template.slice(tokens.lastIndex).match(/\{\{\s*\/if\s*\}\}/i)) {
-			output += match[0] + template.slice(tokens.lastIndex);
-			return { text: output, index: template.length };
+			append(match[0] + template.slice(tokens.lastIndex));
+			return { text: trueBranch, index: template.length };
 		}
-		if (isTruthy(match[2] ?? '')) output += nested.text;
+		append(isTruthy(match[2] ?? '') ? nested.text : (nested.falseText ?? ''));
 		cursor = nested.index;
 		tokens.lastIndex = nested.index;
 	}
-	output += template.slice(cursor);
-	return { text: output, index: template.length };
+	append(template.slice(cursor));
+	return { text: trueBranch, index: template.length };
 }
