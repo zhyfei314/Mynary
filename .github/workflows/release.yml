@@ -54,8 +54,10 @@ jobs:
                   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
               run: |
                   tag="${GITHUB_REF#refs/tags/}"
+                  notes_file="RELEASE_NOTES_${tag}.md"
+                  test -f "$notes_file"
                   gh release create "$tag" \
                     --verify-tag \
                     --title="Mynary $tag" \
-                    --notes-file RELEASE_NOTES_1.4.0.md \
+                    --notes-file "$notes_file" \
                     main.js manifest.json styles.css

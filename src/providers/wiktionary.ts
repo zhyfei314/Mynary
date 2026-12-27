@@ -67,14 +67,14 @@ export class WiktionaryProvider {
 		throw new Error(`No entry found for “${word}”.`);
 	}
 
-	async lookupOfflineEntries(word: string, language: string): Promise<DictionaryEntry[]> {
+	async lookupOfflineEntries(word: string, language: string, allowFuzzy = true): Promise<DictionaryEntry[]> {
 		const offlineResult = await this.offlineForLanguage?.(language);
 		const offlinePacks = offlineResult ? (Array.isArray(offlineResult) ? offlineResult : [offlineResult]) : [];
 		const entries: DictionaryEntry[] = [];
 		for (const pack of offlinePacks) {
 			let entry: DictionaryEntry | undefined;
 			try {
-				entry = await pack.lookup(word);
+				entry = await pack.lookup(word, allowFuzzy);
 			} catch {
 				// A damaged pack must not prevent another pack or online Wiktionary from answering.
 				continue;
@@ -84,6 +84,29 @@ export class WiktionaryProvider {
 			if (entry) entries.push(entry);
 		}
 		return entries;
+	}
+
+	async suggestOffline(prefix: string, language: string, limit = 8): Promise<string[]> {
+		if (!prefix.trim() || limit <= 0) return [];
+		const offlineResult = await this.offlineForLanguage?.(language);
+		const offlinePacks = offlineResult ? (Array.isArray(offlineResult) ? offlineResult : [offlineResult]) : [];
+		const suggestions: string[] = [];
+		const seen = new Set<string>();
+		for (const pack of offlinePacks) {
+			try {
+				const words = await pack.suggest(prefix, limit);
+				for (const word of words) {
+					const key = word.toLocaleLowerCase();
+					if (seen.has(key)) continue;
+					seen.add(key);
+					suggestions.push(word);
+					if (suggestions.length >= limit) return suggestions;
+				}
+			} catch {
+				// Ignore damaged packs while collecting suggestions.
+			}
+		}
+		return suggestions;
 	}
 
 	async lookupOffline(word: string, language: string): Promise<DictionaryEntry | undefined> {

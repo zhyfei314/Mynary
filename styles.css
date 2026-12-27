@@ -320,3 +320,284 @@
 	.mynary-vocabulary-modal .mynary-modal-actions button, .mynary-pack-modal .mynary-modal-actions button { min-width: 0; width: 100%; }
 	.mynary-template-toolbar > *, .mynary-template-type-tabs > * { max-width: 100%; }
 }
+
+/* Offline search autocomplete */
+.mynary-search-wrap { position: relative; }
+.mynary-autocomplete {
+	background: var(--background-primary);
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-s);
+	box-shadow: var(--shadow-s);
+	display: flex;
+	flex-direction: column;
+	left: 0;
+	margin-top: -8px;
+	max-height: 220px;
+	overflow-y: auto;
+	position: absolute;
+	right: 0;
+	z-index: 20;
+}
+.mynary-autocomplete[hidden] { display: none; }
+.mynary-autocomplete-item {
+	background: transparent;
+	border: 0;
+	border-radius: 0;
+	box-shadow: none;
+	cursor: pointer;
+	justify-content: flex-start;
+	padding: 6px 10px;
+	text-align: left;
+	width: 100%;
+}
+.mynary-autocomplete-item:hover,
+.mynary-autocomplete-item.is-active {
+	background: var(--background-modifier-hover);
+}
+
+/* Vocabulary study statistics */
+.mynary-stats-panel {
+	background: var(--background-secondary);
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-m);
+	margin: 10px 0 12px;
+	padding: 8px 12px;
+}
+.mynary-stats-summary {
+	cursor: pointer;
+	font-size: var(--font-ui-small);
+	font-weight: var(--font-semibold);
+}
+.mynary-stats-body { display: grid; gap: 12px; margin-top: 10px; }
+.mynary-stats-kpis {
+	display: grid;
+	gap: 8px;
+	grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+}
+.mynary-stats-kpi {
+	background: var(--background-primary);
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-s);
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	padding: 8px;
+	text-align: center;
+}
+.mynary-stats-kpi strong { font-size: var(--font-ui-medium); font-variant-numeric: tabular-nums; }
+.mynary-stats-kpi span { color: var(--text-muted); font-size: var(--font-ui-smaller); }
+.mynary-stats-section h4 { font-size: var(--font-ui-small); margin: 0 0 6px; }
+.mynary-stats-forecast {
+	align-items: end;
+	display: grid;
+	gap: 6px;
+	grid-template-columns: repeat(7, minmax(0, 1fr));
+	height: 88px;
+}
+.mynary-stats-bar-wrap {
+	align-items: center;
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+	height: 100%;
+	justify-content: flex-end;
+}
+.mynary-stats-bar-count { color: var(--text-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.mynary-stats-bar-track {
+	align-items: flex-end;
+	background: var(--background-modifier-border);
+	border-radius: 3px;
+	display: flex;
+	height: 52px;
+	overflow: hidden;
+	width: 100%;
+}
+.mynary-stats-bar-fill { background: var(--interactive-accent); width: 100%; }
+.mynary-stats-bar-label { color: var(--text-muted); font-size: 11px; }
+.mynary-stats-retention-row {
+	display: flex;
+	font-size: var(--font-ui-small);
+	justify-content: space-between;
+	padding: 3px 0;
+}
+
+/* Inline card editing & study actions */
+.mynary-flashcard-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+.mynary-inline-editor-wrap { padding: 8px 0 12px; }
+.mynary-inline-editor {
+	background: var(--background-secondary);
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-m);
+	display: grid;
+	gap: 6px;
+	padding: 10px 12px;
+	text-align: left;
+	width: 100%;
+}
+.mynary-inline-editor label { color: var(--text-muted); font-size: var(--font-ui-smaller); font-weight: var(--font-semibold); }
+.mynary-inline-textarea {
+	box-sizing: border-box;
+	font-family: var(--font-monospace);
+	font-size: var(--font-ui-small);
+	resize: vertical;
+	width: 100%;
+}
+.mynary-inline-editor-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; margin-top: 4px; }
+.mynary-cache-diagnostics { border-top: 1px solid var(--background-modifier-border-hover); margin-top: 6px; padding-top: 4px; }
+
+/* Redesigned compact icon-first Vocabulary Study sidebar & rich embeds */
+.mynary-vocabulary-title-row {
+	align-items: center;
+	display: flex;
+	gap: 6px;
+	justify-content: space-between;
+	margin-bottom: 8px;
+}
+.mynary-vocabulary-title-row h2 {
+	flex: 1;
+	font-size: var(--font-ui-medium);
+	margin: 0;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.mynary-vocabulary-header-actions {
+	align-items: center;
+	display: flex;
+	flex: 0 0 auto;
+	gap: 4px;
+}
+.mynary-vocab-icon-btn {
+	align-items: center;
+	display: inline-flex;
+	flex: 0 0 auto;
+	gap: 4px;
+	height: 30px;
+	justify-content: center;
+	min-width: 30px;
+	padding: 4px 6px;
+}
+.mynary-vocab-icon-btn svg { height: 15px; width: 15px; }
+.mynary-study-trigger { padding: 4px 8px; }
+.mynary-study-badge { font-size: var(--font-ui-smaller); font-variant-numeric: tabular-nums; font-weight: var(--font-semibold); }
+.mynary-vocab-back-btn {
+	align-items: center;
+	display: inline-flex;
+	flex: 0 1 auto;
+	gap: 5px;
+	height: 30px;
+	min-width: 0;
+	padding: 4px 8px;
+}
+.mynary-vocab-back-btn svg { flex: 0 0 auto; height: 14px; width: 14px; }
+.mynary-current-deck-title { font-size: var(--font-ui-small); margin-right: auto; }
+.mynary-vocabulary-deck-top { align-items: center; display: flex; justify-content: space-between; width: 100%; }
+.mynary-vocab-list-toolbar { align-items: center; display: flex; gap: 6px; margin: 8px 0; }
+.mynary-vocab-list-toolbar .mynary-vocabulary-search { flex: 1; margin: 0; min-width: 0; }
+.mynary-vocabulary-row {
+	align-items: center;
+	border-top: 1px solid var(--background-modifier-border);
+	display: flex;
+	gap: 8px;
+	padding: 7px 0;
+}
+.mynary-vocabulary-row-head { align-items: center; display: flex; gap: 6px; min-width: 0; }
+.mynary-vocabulary-row-head strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mynary-vocab-lang-tag {
+	background: var(--background-secondary);
+	border-radius: var(--radius-s);
+	color: var(--text-muted);
+	flex: 0 0 auto;
+	font-size: 10px;
+	padding: 1px 4px;
+}
+.mynary-vocab-status-dot { border-radius: 50%; flex: 0 0 auto; height: 7px; width: 7px; }
+.mynary-vocab-status-dot.is-learning { background: #d65b58; }
+.mynary-vocab-status-dot.is-review { background: #4b91d1; }
+.mynary-vocab-status-dot.is-known { background: #5a9b68; }
+.mynary-vocab-status-dot.is-suspended { background: var(--text-faint); }
+.mynary-vocabulary-preview {
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.mynary-vocabulary-row-actions { align-items: center; display: flex; flex: 0 0 auto; gap: 3px; }
+.mynary-flashcard-topbar {
+	align-items: center;
+	display: flex;
+	gap: 8px;
+	justify-content: space-between;
+	width: 100%;
+}
+.mynary-reveal-btn { min-width: 140px; }
+
+/* Full embed support (images, video, audio, code, PDF/note embeds) */
+.mynary-flashcard-front,
+.mynary-flashcard-answer {
+	box-sizing: border-box;
+	max-width: 100%;
+	overflow-wrap: anywhere;
+	width: 100%;
+}
+.mynary-flashcard-front img,
+.mynary-flashcard-front video,
+.mynary-flashcard-answer img,
+.mynary-flashcard-answer video,
+.mynary-flashcard-front .internal-embed,
+.mynary-flashcard-answer .internal-embed {
+	border-radius: var(--radius-s);
+	height: auto;
+	max-width: 100%;
+}
+.mynary-flashcard-front audio,
+.mynary-flashcard-answer audio {
+	max-width: 100%;
+	width: 100%;
+}
+.mynary-flashcard-front pre,
+.mynary-flashcard-answer pre {
+	max-width: 100%;
+	overflow-x: auto;
+	text-align: left;
+}
+
+/* Dictation / listening study mode */
+.mynary-vocab-icon-btn.is-active {
+	background: var(--interactive-accent);
+	color: var(--text-on-accent);
+}
+.mynary-dictation-box {
+	display: grid;
+	gap: 8px;
+	margin: 6px 0;
+	width: 100%;
+}
+.mynary-dictation-play {
+	align-items: center;
+	display: inline-flex;
+	gap: 6px;
+	justify-content: center;
+	justify-self: center;
+	min-height: 36px;
+	padding: 6px 14px;
+}
+.mynary-dictation-play svg { height: 16px; width: 16px; }
+.mynary-dictation-input-row { display: flex; gap: 6px; width: 100%; }
+.mynary-dictation-input { flex: 1; min-width: 0; }
+.mynary-dictation-feedback { font-size: var(--font-ui-small); font-weight: var(--font-semibold); text-align: center; }
+.mynary-dictation-feedback.is-correct { color: var(--text-success); }
+.mynary-dictation-feedback.is-wrong { color: var(--text-error); }
+
+/* Reading mode known-word highlighting */
+.mynary-word-highlight { border-radius: 3px; padding: 0 1px; }
+.mynary-word-highlight.is-learning { background: rgba(214, 91, 88, 0.16); border-bottom: 1px dashed rgba(214, 91, 88, 0.65); }
+.mynary-word-highlight.is-review { background: rgba(75, 145, 209, 0.15); border-bottom: 1px dashed rgba(75, 145, 209, 0.65); }
+.mynary-word-highlight.is-known { background: rgba(90, 155, 104, 0.12); border-bottom: 1px solid rgba(90, 155, 104, 0.5); }
+.mynary-word-highlight.is-clickable { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 2px; }
+.mynary-word-highlight.is-clickable:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
+.mynary-dictation-diff .is-match { color: var(--text-success); }
+.mynary-dictation-diff .is-miss { color: var(--text-error); text-decoration: underline wavy; }
+.mynary-dictation-diff .is-extra { color: var(--text-error); text-decoration: line-through; }

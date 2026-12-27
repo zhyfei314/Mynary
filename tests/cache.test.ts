@@ -81,4 +81,23 @@ describe('cache manager', () => {
 
 		expect(await cache.get('en:test')).toBeUndefined();
 	});
+
+	it('reports cache diagnostics and supports pruning by language and age', async () => {
+		const now = Date.now();
+		const cache = new CacheManager(fakePlugin({
+			cache: {
+				'en:old': { key: 'en:old', entry: { ...entry, word: 'old', language: 'en' }, createdAt: now - 10 * 86_400_000, expiresAt: now + 10_000 },
+				'fr:new': { key: 'fr:new', entry: { ...entry, word: 'bonjour', language: 'fr' }, createdAt: now - 1_000, expiresAt: now + 10_000 },
+				'en:expired': { key: 'en:expired', entry: { ...entry, word: 'stale', language: 'en' }, createdAt: now - 20 * 86_400_000, expiresAt: now + 10_000 },
+			},
+		}), settings());
+		const stats = await cache.getStats(now);
+		expect(stats.count).toBe(3);
+		expect(stats.totalBytes).toBeGreaterThan(0);
+		expect(stats.byLanguage).toEqual({ en: 2, fr: 1 });
+
+		expect(await cache.clearOlderThan(15, now)).toBe(1);
+		expect(await cache.clearByLanguage('en')).toBe(1);
+		expect((await cache.getStats(now)).byLanguage).toEqual({ fr: 1 });
+	});
 });

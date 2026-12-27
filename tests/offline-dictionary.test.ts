@@ -57,4 +57,37 @@ describe('offline dictionary packs', () => {
 			{ word: 'chào bạn', languageCode: 'vi' },
 		] });
 	});
+
+	it('falls back to lemma/stem search when an exact inflected form is missing', async () => {
+		const runEntry = JSON.stringify({ word: 'run', meanings: [{ partOfSpeech: 'verb', definitions: [{ text: 'To move swiftly.' }] }] });
+		const studyEntry = JSON.stringify({ word: 'study', meanings: [{ partOfSpeech: 'verb', definitions: [{ text: 'To learn.' }] }] });
+		const runBytes = new TextEncoder().encode(runEntry).length;
+		const studyBytes = new TextEncoder().encode(studyEntry).length;
+		const provider = new OfflineDictionaryProvider(adapter({
+			'dict/manifest.json': JSON.stringify({ format: 'mynary-pack-v1', id: 'en-core', kind: 'core', language: 'en', name: 'English Core', version: '1', entryCount: 2, indexFile: 'index.json', entriesFile: 'entries.jsonl' }),
+			'dict/index.json': JSON.stringify([
+				{ word: 'run', offset: 0, length: runBytes },
+				{ word: 'study', offset: runBytes, length: studyBytes },
+			]),
+			'dict/entries.jsonl': runEntry + studyEntry,
+		}), 'dict');
+
+		expect((await provider.lookup('running'))?.word).toBe('run');
+		expect((await provider.lookup('studies'))?.word).toBe('study');
+		expect((await provider.lookup('studied'))?.word).toBe('study');
+		expect(await provider.lookup('running', false)).toBeUndefined();
+	});
+
+	it('returns prefix autocomplete suggestions from the sorted index', async () => {
+		const index = ['apple', 'apply', 'apricot', 'banana', 'band'].map((word) => ({ word, offset: 0, length: 10 }));
+		const provider = new OfflineDictionaryProvider(adapter({
+			'dict/manifest.json': JSON.stringify({ format: 'mynary-pack-v1', id: 'en-core', kind: 'core', language: 'en', name: 'English Core', version: '1', entryCount: index.length, indexFile: 'index.json', entriesFile: 'entries.jsonl' }),
+			'dict/index.json': JSON.stringify(index),
+			'dict/entries.jsonl': '',
+		}), 'dict');
+
+		expect(await provider.suggest('ap', 2)).toEqual(['apple', 'apply']);
+		expect(await provider.suggest('ap', 10)).toEqual(['apple', 'apply', 'apricot']);
+		expect(await provider.suggest('zz', 5)).toEqual([]);
+	});
 });

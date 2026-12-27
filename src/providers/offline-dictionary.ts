@@ -1,5 +1,6 @@
 import type { DataAdapter } from 'obsidian';
 import type { DictionaryEntry, DictionaryPackManifest, Definition, Meaning, Pronunciation, Translation } from '../types';
+import { generateLemmaCandidates } from './lemma';
 
 interface PackIndexItem { word: string; offset: number; length: number; }
 
@@ -41,14 +42,20 @@ export class OfflineDictionaryProvider {
 		return this.manifest;
 	}
 
-	async lookup(word: string): Promise<DictionaryEntry | undefined> {
+	async lookup(word: string, allowFuzzy = true): Promise<DictionaryEntry | undefined> {
 		const manifest = await this.load();
 		if (!manifest || !this.index) return undefined;
 		const normalized = normalizeWord(word);
 		// Some published packs contain independently sorted index segments. Fall
 		// back to a linear probe on a binary-search miss so those valid entries
 		// remain reachable without rebuilding a large in-memory index.
-		const item = binarySearch(this.index, normalized) ?? this.index.find((candidate) => candidate.word === normalized);
+		let item = this.findIndexItem(normalized);
+		if (!item && allowFuzzy) {
+			for (const candidate of generateLemmaCandidates(normalized, manifest.language)) {
+				item = this.findIndexItem(candidate);
+				if (item) break;
+			}
+		}
 		if (!item) return undefined;
 		this.entriesBuffer ??= await readEntries(this.adapter, joinPath(this.root, manifest.entriesFile), manifest.compressed === true);
 		const { offset, length } = item;
@@ -56,6 +63,41 @@ export class OfflineDictionaryProvider {
 		const bytes = this.entriesBuffer.slice(offset, offset + length);
 		const payload = JSON.parse(new TextDecoder().decode(bytes)) as OfflineEntryPayload;
 		return toDictionaryEntry(payload, word, manifest);
+	}
+
+	async suggest(prefix: string, limit = 8): Promise<string[]> {
+		const manifest = await this.load();
+		if (!manifest || !this.index || limit <= 0) return [];
+		const normalized = normalizeWord(prefix);
+		if (!normalized) return [];
+		const results: string[] = [];
+		const seen = new Set<string>();
+		let start = lowerBound(this.index, normalized);
+		for (let i = start; i < this.index.length && results.length < limit; i++) {
+			const word = this.index[i]!.word;
+			if (!word.startsWith(normalized)) break;
+			if (!seen.has(word)) {
+				seen.add(word);
+				results.push(word);
+			}
+		}
+		// If the index had independently sorted segments and binary search found
+		// fewer than limit matches, scan linearly only when results are empty.
+		if (results.length === 0) {
+			for (const item of this.index) {
+				if (item.word.startsWith(normalized) && !seen.has(item.word)) {
+					seen.add(item.word);
+					results.push(item.word);
+					if (results.length >= limit) break;
+				}
+			}
+		}
+		return results;
+	}
+
+	private findIndexItem(normalized: string): PackIndexItem | undefined {
+		if (!this.index) return undefined;
+		return binarySearch(this.index, normalized) ?? this.index.find((candidate) => candidate.word === normalized);
 	}
 
 	releaseEntriesBuffer() {
@@ -117,6 +159,17 @@ function binarySearch(items: PackIndexItem[], target: string) {
 		else high = middle - 1;
 	}
 	return undefined;
+}
+
+function lowerBound(items: PackIndexItem[], target: string): number {
+	let low = 0;
+	let high = items.length;
+	while (low < high) {
+		const middle = (low + high) >> 1;
+		if (items[middle]!.word < target) low = middle + 1;
+		else high = middle;
+	}
+	return low;
 }
 
 function normalizeWord(word: string) {

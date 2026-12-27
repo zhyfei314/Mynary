@@ -1,5 +1,6 @@
 import { AudioSource, DictionaryEntry } from '../types';
 import { renderTemplate } from '../templates/renderer';
+import { resolveSpeechLanguage } from './language-detect';
 import type MynaryPlugin from '../main';
 
 export function entryToMarkdown(entry: DictionaryEntry) { return renderTemplate(entry, '{{definitionsMarkdown}}\n\n{{examplesMarkdown}}'); }
@@ -112,9 +113,16 @@ function renderPronunciations(container: HTMLElement, pronunciations: Dictionary
 	}
 	const ttsSection = section.createDiv('mynary-tts-section');
 	const createsAudio = plugin.provider.ttsCreatesAudio;
+	const speechLang = resolveSpeechLanguage(word, language);
+	const effectiveLang = speechLang.language;
 	ttsSection.createEl('h4', { text: createsAudio ? 'TTS audio' : 'Offline system speech', cls: 'mynary-tts-heading' });
-	if (!plugin.provider.ttsAvailable) ttsSection.createDiv({ text: 'Enable offline speech in settings to read words aloud.', cls: 'mynary-tts-note' });
-	else if (!plugin.provider.ttsAvailableFor(language)) ttsSection.createDiv({ text: `No local system voice is installed for ${language.toUpperCase()}; IPA and Wiktionary audio remain available.`, cls: 'mynary-tts-note' });
+	if (!plugin.provider.ttsAvailable) {
+		ttsSection.createDiv({ text: 'Enable offline speech in settings to read words aloud.', cls: 'mynary-tts-note' });
+	} else if (speechLang.detected && plugin.provider.ttsAvailableFor(effectiveLang)) {
+		ttsSection.createDiv({ text: `Detected speech language: ${effectiveLang.toUpperCase()} (entry is ${language.toUpperCase()}).`, cls: 'mynary-tts-note' });
+	} else if (!plugin.provider.ttsAvailableFor(effectiveLang)) {
+		ttsSection.createDiv({ text: `No local ${effectiveLang.toUpperCase()} voice detected; will try your default system voice.`, cls: 'mynary-tts-note' });
+	}
 	const ttsAudio = dedupeAudioSources(pronunciations.flatMap((pronunciation) => pronunciation.audio ?? []).filter((source) => source.provider === 'tts'));
 	const hasFallback = !createsAudio && (plugin.settings.ttsFallbackRuntime ?? 'none') !== 'none';
 	const row = ttsSection.createDiv('mynary-tts-row');
@@ -126,16 +134,20 @@ function renderPronunciations(container: HTMLElement, pronunciations: Dictionary
 			const saveButton = controls.createEl('button', { text: 'Save audio', cls: 'mynary-audio-save' });
 			saveButton.addEventListener('click', () => {
 				saveButton.disabled = true;
-				void plugin.saveTtsAudioToVault(word, language, saveSource).finally(() => { saveButton.disabled = false; });
+				void plugin.saveTtsAudioToVault(word, effectiveLang, saveSource).finally(() => { saveButton.disabled = false; });
 			});
 		}
 	}
 	const generate = controls.createEl('button', { text: createsAudio ? (ttsAudio.length ? 'Regenerate TTS' : 'Generate TTS') : 'Speak pronunciation', cls: 'mynary-audio-generate' });
-	const ttsSupported = plugin.provider.ttsAvailableFor(language) || (plugin.provider.ttsAvailable && hasFallback);
+	// Never hard-block system speech when TTS is enabled: fallback to detected language or OS default voice.
+	const ttsSupported = plugin.provider.ttsAvailable && (createsAudio ? (plugin.provider.ttsAvailableFor(effectiveLang) || hasFallback) : true);
 	generate.disabled = !ttsSupported;
 	if (!plugin.provider.ttsAvailable) generate.title = 'Enable offline speech in Mynary settings first.';
-	else if (!ttsSupported) generate.title = `No local voice is installed for ${language.toUpperCase()}.`;
-	generate.addEventListener('click', () => { generate.disabled = true; void plugin.generateTts(0, word, language).finally(() => { generate.disabled = false; }); });
+	else if (speechLang.detected) generate.title = `Speak as ${effectiveLang.toUpperCase()} (detected from word).`;
+	generate.addEventListener('click', () => {
+		generate.disabled = true;
+		void plugin.generateTts(0, word, effectiveLang).finally(() => { generate.disabled = false; });
+	});
 }
 
 function renderAudioPlayer(row: HTMLElement, sources: AudioSource[], label: string, title?: string) {

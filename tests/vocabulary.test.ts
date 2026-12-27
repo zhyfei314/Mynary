@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addVocabularyCard, addVocabularyCardsByMeaning, compactVocabularyAnswer, dueVocabularyCards, exportVocabulary, formatVocabularyInterval, mergeSyncedVocabularyCard, normalizeVocabulary, reviewVocabularyCard, setVocabularyStatus, vocabularyQueueCounts, vocabularyRatingInterval } from '../src/services/vocabulary';
+import { addVocabularyCard, addVocabularyCardsByMeaning, buryVocabularyCard, compactVocabularyAnswer, computeVocabularyStats, dueVocabularyCards, exportVocabulary, formatVocabularyInterval, mergeSyncedVocabularyCard, normalizeVocabulary, reviewVocabularyCard, setVocabularyStatus, suspendVocabularyCard, vocabularyQueueCounts, vocabularyRatingInterval } from '../src/services/vocabulary';
 import type { DictionaryEntry } from '../src/types';
 
 const entry: DictionaryEntry = {
@@ -43,6 +43,23 @@ describe('vocabulary scheduler', () => {
 		expect(JSON.parse(exportVocabulary([card], 'json'))).toHaveLength(1);
 	});
 
+	it('uses FSRS-5 when selected and stores its memory state for later reviews', () => {
+		const now = Date.UTC(2026, 0, 1, 12);
+		const base = addVocabularyCard([], entry, 'learning', now)[0]!;
+		const first = reviewVocabularyCard(base, 'good', now, { algorithm: 'fsrs-5', retentionTarget: 0.9 });
+		expect(first.fsrsStability).toBeGreaterThan(0);
+		expect(first.fsrsDifficulty).toBeGreaterThan(0);
+		expect(first.fsrsState).toMatch(/^(Learning|Review)$/u);
+		expect(first.dueAt).toBeGreaterThan(now);
+		const hydrated = normalizeVocabulary([JSON.parse(JSON.stringify(first))])[0]!;
+		const next = reviewVocabularyCard(hydrated, 'easy', first.dueAt, { algorithm: 'fsrs-5', retentionTarget: 0.9 });
+		expect(next.fsrsStability).toBeGreaterThan(first.fsrsStability!);
+		expect(next.fsrsDifficulty).toBeGreaterThan(0);
+		expect(next.lastReviewedAt).toBe(first.dueAt);
+		expect(vocabularyRatingInterval(hydrated, 'easy', first.dueAt, { algorithm: 'fsrs-5' })).toBe(next.dueAt - first.dueAt);
+		expect(reviewVocabularyCard(next, 'good', next.dueAt).fsrsState).toBeUndefined();
+	});
+
 	it('marks status while preserving review scheduling', () => {
 		const card = addVocabularyCard([], entry)[0]!;
 		expect(setVocabularyStatus(card, 'review').status).toBe('review');
@@ -81,5 +98,32 @@ describe('vocabulary scheduler', () => {
 		expect(formatVocabularyInterval(vocabularyRatingInterval(newCard, 'good', now))).toBe('10m');
 		expect(formatVocabularyInterval(vocabularyRatingInterval(newCard, 'easy', now))).toBe('4d');
 		expect(vocabularyQueueCounts([newCard, learningCard, reviewCard], now, 2)).toEqual({ newCards: 1, learningCards: 1, reviewCards: 1 });
+	});
+
+	it('supports bury, suspend, configurable retention/steps, stats, and rich Anki export', () => {
+		const now = new Date(2025, 0, 5, 12).getTime();
+		const base = addVocabularyCard([], entry, 'learning', now)[0]!;
+		const buried = buryVocabularyCard(base, now);
+		const suspended = suspendVocabularyCard(base);
+		expect(dueVocabularyCards([buried, suspended], now)).toHaveLength(0);
+		expect(vocabularyQueueCounts([buried, suspended], now)).toEqual({ newCards: 0, learningCards: 0, reviewCards: 0 });
+
+		const customSteps = reviewVocabularyCard(base, 'good', now, { learningStepsMinutes: [2, 15], retentionTarget: 0.9 });
+		expect(customSteps.dueAt).toBe(now + 15 * 60_000);
+
+		const stats = computeVocabularyStats([base, buried, suspended], [
+			{ timestamp: now, deck: 'General', rating: 'good' },
+			{ timestamp: now - 86_400_000, deck: 'General', rating: 'again' },
+		], now);
+		expect(stats.reviewedToday).toBe(1);
+		expect(stats.streakDays).toBe(2);
+		expect(stats.suspendedCount).toBe(1);
+		expect(stats.buriedCount).toBe(1);
+		expect(stats.deckRetention[0]).toMatchObject({ deck: 'General', totalReviews: 2, passedReviews: 1, retentionRate: 50 });
+		expect(stats.dueForecast).toHaveLength(7);
+
+		const rich = exportVocabulary([base], 'anki', { richHtml: true, audioByCardId: { [base.id]: 'study-en.wav' } });
+		expect(rich).toContain('[sound:study-en.wav]');
+		expect(rich).toContain('<div style="font-size:1.35em');
 	});
 });

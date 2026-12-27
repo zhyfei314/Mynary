@@ -50,6 +50,18 @@ export function isPackUpdateAvailable(installed: Partial<DictionaryPackManifest>
 		|| Boolean(latest.entriesSha256 && latest.entriesSha256 !== (installed.entriesSha256 ?? installed.sha256));
 }
 
+export function formatPackUpdateDiff(installed: Partial<DictionaryPackManifest>, latest: CatalogPackOption): string {
+	const parts: string[] = [];
+	if (installed.version && latest.version && installed.version !== latest.version) {
+		parts.push(`${installed.version} → ${latest.version}`);
+	}
+	if (typeof installed.entryCount === 'number' && Number.isFinite(installed.entryCount)) {
+		const diff = latest.entryCount - installed.entryCount;
+		if (diff !== 0) parts.push(`${diff > 0 ? '+' : ''}${diff.toLocaleString()} entries`);
+	}
+	return parts.length ? `Update available (${parts.join(', ')})` : 'Update available';
+}
+
 export class DictionaryPackUrlModal extends Modal {
 	private input?: HTMLInputElement;
 
@@ -202,7 +214,7 @@ export class DictionaryPackManagerModal extends Modal {
 			const packState = !pack.filesReady ? 'Files missing; reinstall this pack'
 				: !catalog ? 'Catalog unavailable; update status unknown'
 					: !latest ? 'No longer published; installed copy remains usable'
-						: isPackUpdateAvailable(pack, latest) ? 'Update available' : 'Up to date';
+						: isPackUpdateAvailable(pack, latest) ? formatPackUpdateDiff(pack, latest) : 'Up to date';
 			details.createDiv({ text: `${pack.language.toUpperCase()}${pack.targetLanguage ? ` → ${pack.targetLanguage.toUpperCase()}` : ' · core'} · ${pack.entryCount.toLocaleString()} entries · ${pack.version}${active ? ' · Used for current lookup language' : ''} · ${packState}` });
 			const actions = row.createDiv('mynary-pack-actions');
 			const updateButton = actions.createEl('button', { text: latest && isPackUpdateAvailable(pack, latest) ? 'Update' : 'Check for updates' });
