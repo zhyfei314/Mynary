@@ -45,7 +45,7 @@ The built-in flashcard templates are:
 | **Basic flashcard** | Word | Meanings, optional translation, examples, and pronunciation |
 | **Simple flashcard** | Word and pronunciation | Meaning and examples |
 
-Open **Vocabulary study** from the ribbon or **Mynary Dictionary: Open vocabulary study**. You can browse and filter decks, create nested decks, edit card notes, move cards, set their status, and remove cards from the study list while keeping their notes. Study due cards with **Again**, **Hard**, **Good**, or **Easy**; each button shows the next review interval. Set the daily new-card limit in **Settings → Mynary Dictionary → Vocabulary study**. Notes and review progress are stored in the vault and can sync with your vault sync service.
+Open **Vocabulary study** from the ribbon or **Mynary Dictionary: Open vocabulary study**. You can browse and filter decks, create nested decks, edit card notes, move cards, set their status, and remove cards from the study list while keeping their notes. Study due cards with **Again**, **Hard**, **Good**, or **Easy**; each button shows the next review interval. Choose SM-2 or FSRS-5 in **Settings → Mynary Dictionary → Vocabulary study**. SM-2 remains the default; FSRS-5 stores its stability and difficulty on each card so they can sync with the note. Set the daily new-card limit in the same settings group. Notes and review progress are stored in the vault and can sync with your vault sync service.
 
 ### Upgrade older flashcards
 

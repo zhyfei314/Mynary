@@ -40,8 +40,8 @@ export default defineConfig(
 		rules: {
 			'obsidianmd/ui/sentence-case': ['warn', {
 				enforceCamelCaseLower: true,
-				brands: ['Anki', 'Mynary', 'MTranServer', 'Obsidian', 'Supertonic', 'Wiktionary', 'Hugging Face', 'Markdown'],
-				acronyms: ['CSV', 'HTML', 'HTTP', 'IPA', 'JSON', 'SHA-256', 'TTS', 'TTL', 'URL'],
+				brands: ['Anki', 'FSRS-5', 'Mynary', 'MTranServer', 'Obsidian', 'Supertonic', 'Wiktionary', 'Hugging Face', 'Markdown'],
+				acronyms: ['CSV', 'FSRS', 'HTML', 'HTTP', 'IPA', 'JSON', 'SHA-256', 'SM-2', 'TTS', 'TTL', 'URL'],
 				ignoreWords: ['English', 'Vietnamese'],
 			}],
 		},

@@ -1,4 +1,5 @@
 import type { DictionaryEntry } from '../types';
+import { fsrsRatingInterval, reviewWithFsrs } from './fsrs-scheduler';
 
 export type VocabularyStatus = 'known' | 'learning' | 'review' | 'suspended';
 export type ReviewRating = 'again' | 'hard' | 'good' | 'easy';
@@ -10,6 +11,8 @@ export interface ReviewLogEntry {
 }
 
 export interface VocabularySchedulingOptions {
+	/** Use FSRS-5 instead of the default SM-2 scheduler. */
+	algorithm?: 'sm2' | 'fsrs-5';
 	/** Desired retention between 0.70 and 0.98 (default 0.90). */
 	retentionTarget?: number;
 	/** Learning step delays in minutes for new/lapsed cards (default [1, 10]). */
@@ -67,6 +70,12 @@ export interface VocabularyCard {
 	ease: number;
 	repetitions: number;
 	learningStep?: number;
+	fsrsStability?: number;
+	fsrsDifficulty?: number;
+	fsrsState?: 'New' | 'Learning' | 'Review' | 'Relearning';
+	fsrsElapsedDays?: number;
+	fsrsScheduledDays?: number;
+	fsrsLapses?: number;
 	filePath?: string;
 	senseIndex?: number;
 	senseCount?: number;
@@ -108,6 +117,12 @@ export function normalizeVocabulary(value: unknown): VocabularyCard[] {
 			...(typeof card.learningStep === 'number' && Number.isInteger(card.learningStep) && card.learningStep >= 0
 				? { learningStep: card.learningStep }
 				: card.repetitions === 0 ? { learningStep: 0 } : {}),
+			...(typeof card.fsrsStability === 'number' && Number.isFinite(card.fsrsStability) && card.fsrsStability > 0 ? { fsrsStability: card.fsrsStability } : {}),
+			...(typeof card.fsrsDifficulty === 'number' && Number.isFinite(card.fsrsDifficulty) && card.fsrsDifficulty > 0 ? { fsrsDifficulty: card.fsrsDifficulty } : {}),
+			...(card.fsrsState === 'New' || card.fsrsState === 'Learning' || card.fsrsState === 'Review' || card.fsrsState === 'Relearning' ? { fsrsState: card.fsrsState } : {}),
+			...(typeof card.fsrsElapsedDays === 'number' && Number.isFinite(card.fsrsElapsedDays) ? { fsrsElapsedDays: Math.max(0, card.fsrsElapsedDays) } : {}),
+			...(typeof card.fsrsScheduledDays === 'number' && Number.isFinite(card.fsrsScheduledDays) ? { fsrsScheduledDays: Math.max(0, card.fsrsScheduledDays) } : {}),
+			...(typeof card.fsrsLapses === 'number' && Number.isInteger(card.fsrsLapses) ? { fsrsLapses: Math.max(0, card.fsrsLapses) } : {}),
 		});
 	}
 	return cards;
@@ -206,6 +221,8 @@ function normalizeLearningSteps(steps?: number[]): number[] {
 }
 
 export function reviewVocabularyCard(card: VocabularyCard, rating: ReviewRating, now = Date.now(), options?: VocabularySchedulingOptions): VocabularyCard {
+	if (options?.algorithm === 'fsrs-5') return reviewWithFsrs(card, rating, now, options.retentionTarget);
+	card = clearFsrsState(card);
 	const firstReviewedAt = card.firstReviewedAt ?? (card.lastReviewedAt === undefined ? now : undefined);
 	const steps = normalizeLearningSteps(options?.learningStepsMinutes);
 	const modifier = retentionIntervalModifier(options?.retentionTarget);
@@ -231,6 +248,18 @@ export function reviewVocabularyCard(card: VocabularyCard, rating: ReviewRating,
 	delete reviewCard.learningStep;
 	delete reviewCard.buriedUntil;
 	return { ...reviewCard, status: 'review', ease, intervalDays, repetitions: card.repetitions + 1, lastReviewedAt: now, ...(firstReviewedAt === undefined ? {} : { firstReviewedAt }), dueAt: now + intervalDays * 86_400_000 };
+}
+
+function clearFsrsState(card: VocabularyCard): VocabularyCard {
+	if (card.fsrsState === undefined && card.fsrsStability === undefined && card.fsrsDifficulty === undefined) return card;
+	const next = { ...card };
+	delete next.fsrsStability;
+	delete next.fsrsDifficulty;
+	delete next.fsrsState;
+	delete next.fsrsElapsedDays;
+	delete next.fsrsScheduledDays;
+	delete next.fsrsLapses;
+	return next;
 }
 
 export function dueVocabularyCards(cards: VocabularyCard[], now = Date.now(), newCardLimit = 20) {
@@ -260,6 +289,7 @@ export function vocabularyQueueCounts(cards: VocabularyCard[], now = Date.now(),
 }
 
 export function vocabularyRatingInterval(card: VocabularyCard, rating: ReviewRating, now = Date.now(), options?: VocabularySchedulingOptions) {
+	if (options?.algorithm === 'fsrs-5') return fsrsRatingInterval(card, rating, now, options.retentionTarget);
 	return Math.max(0, reviewVocabularyCard(card, rating, now, options).dueAt - now);
 }
 

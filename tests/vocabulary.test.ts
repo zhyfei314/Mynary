@@ -43,6 +43,23 @@ describe('vocabulary scheduler', () => {
 		expect(JSON.parse(exportVocabulary([card], 'json'))).toHaveLength(1);
 	});
 
+	it('uses FSRS-5 when selected and stores its memory state for later reviews', () => {
+		const now = Date.UTC(2026, 0, 1, 12);
+		const base = addVocabularyCard([], entry, 'learning', now)[0]!;
+		const first = reviewVocabularyCard(base, 'good', now, { algorithm: 'fsrs-5', retentionTarget: 0.9 });
+		expect(first.fsrsStability).toBeGreaterThan(0);
+		expect(first.fsrsDifficulty).toBeGreaterThan(0);
+		expect(first.fsrsState).toMatch(/^(Learning|Review)$/u);
+		expect(first.dueAt).toBeGreaterThan(now);
+		const hydrated = normalizeVocabulary([JSON.parse(JSON.stringify(first))])[0]!;
+		const next = reviewVocabularyCard(hydrated, 'easy', first.dueAt, { algorithm: 'fsrs-5', retentionTarget: 0.9 });
+		expect(next.fsrsStability).toBeGreaterThan(first.fsrsStability!);
+		expect(next.fsrsDifficulty).toBeGreaterThan(0);
+		expect(next.lastReviewedAt).toBe(first.dueAt);
+		expect(vocabularyRatingInterval(hydrated, 'easy', first.dueAt, { algorithm: 'fsrs-5' })).toBe(next.dueAt - first.dueAt);
+		expect(reviewVocabularyCard(next, 'good', next.dueAt).fsrsState).toBeUndefined();
+	});
+
 	it('marks status while preserving review scheduling', () => {
 		const card = addVocabularyCard([], entry)[0]!;
 		expect(setVocabularyStatus(card, 'review').status).toBe('review');

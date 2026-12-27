@@ -182,6 +182,14 @@ export class DictionarySettingTab extends PluginSettingTab {
 		}
 
 		const vocabulary = createGroup('Vocabulary study', 'Add looked-up words to nested decks, review flashcards, and export them for Anki or spreadsheets.', false);
+		new Setting(vocabulary).setName('Review scheduler').setDesc('SM-2 keeps the current schedule. FSRS-5 stores stability and difficulty on each card and starts using FSRS the next time you review it.').addDropdown((dropdown) => dropdown
+			.addOption('sm2', 'SM-2')
+			.addOption('fsrs-5', 'FSRS-5')
+			.setValue(this.plugin.settings.vocabularyScheduler ?? 'sm2')
+			.onChange((value) => {
+				this.plugin.settings.vocabularyScheduler = value === 'fsrs-5' ? 'fsrs-5' : 'sm2';
+				void this.plugin.saveSettings();
+			}));
 		new Setting(vocabulary).setName('Import into Anki').setDesc('Select Create Anki import file, then in Anki desktop select File → Import and choose the .txt file from your vault.').addButton((button) => button.setButtonText('Create Anki import file').onClick(() => void this.plugin.exportVocabularyFile('anki')));
 		new Setting(vocabulary).setName('Use styled HTML in Anki export').setDesc('Include formatted HTML for word, IPA, part of speech, definitions, and examples.').addToggle((toggle) => toggle.setValue(this.plugin.settings.ankiExportRichHtml !== false).onChange((value) => { this.plugin.settings.ankiExportRichHtml = value; void this.plugin.saveSettings(); }));
 		new Setting(vocabulary).setName('Include saved vault audio in Anki export').setDesc('Emit [sound:filename] tags when matching TTS audio files exist in your audio folder.').addToggle((toggle) => toggle.setValue(this.plugin.settings.ankiExportIncludeAudio !== false).onChange((value) => { this.plugin.settings.ankiExportIncludeAudio = value; void this.plugin.saveSettings(); }));

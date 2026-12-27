@@ -41,6 +41,12 @@ export async function importSyncedVocabularyNotes(app: App, existingCards: Vocab
 				ease: readFrontmatterNumber(markdown, 'mynary-ease') ?? 2.5,
 				repetitions: readFrontmatterNumber(markdown, 'mynary-repetitions') ?? 0,
 				learningStep: readFrontmatterNumber(markdown, 'mynary-learning-step'),
+				fsrsStability: readFrontmatterNumber(markdown, 'mynary-fsrs-stability'),
+				fsrsDifficulty: readFrontmatterNumber(markdown, 'mynary-fsrs-difficulty'),
+				fsrsState: readFrontmatterString(markdown, 'mynary-fsrs-state'),
+				fsrsElapsedDays: readFrontmatterNumber(markdown, 'mynary-fsrs-elapsed-days'),
+				fsrsScheduledDays: readFrontmatterNumber(markdown, 'mynary-fsrs-scheduled-days'),
+				fsrsLapses: readFrontmatterNumber(markdown, 'mynary-fsrs-lapses'),
 				status: readFrontmatterString(markdown, 'mynary-status') as VocabularyStatus | undefined,
 			}])[0];
 			if (!imported) continue;

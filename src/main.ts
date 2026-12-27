@@ -662,6 +662,7 @@ export default class MynaryPlugin extends Plugin {
 			.map((part) => Number(part))
 			.filter((n) => Number.isFinite(n) && n >= 1);
 		return {
+			algorithm: this.settings.vocabularyScheduler ?? 'sm2',
 			retentionTarget: this.settings.vocabularyRetentionTarget ?? 0.9,
 			learningStepsMinutes: steps.length ? steps : [1, 10],
 		};

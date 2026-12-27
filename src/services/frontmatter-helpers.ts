@@ -17,6 +17,12 @@ export function vocabularyCardFrontmatter(card: VocabularyCard) {
 		'mynary-ease': card.ease,
 		'mynary-repetitions': card.repetitions,
 		'mynary-learning-step': card.learningStep ?? null,
+		'mynary-fsrs-stability': card.fsrsStability ?? null,
+		'mynary-fsrs-difficulty': card.fsrsDifficulty ?? null,
+		'mynary-fsrs-state': card.fsrsState ?? null,
+		'mynary-fsrs-elapsed-days': card.fsrsElapsedDays ?? null,
+		'mynary-fsrs-scheduled-days': card.fsrsScheduledDays ?? null,
+		'mynary-fsrs-lapses': card.fsrsLapses ?? null,
 	};
 }
 

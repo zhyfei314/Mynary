@@ -11,6 +11,8 @@ describe('settings normalization', () => {
 		expect(settings.cacheTtlDays).toBe(7);
 		expect(settings.maxCacheEntries).toBe(100);
 		expect(settings.existingNoteBehavior).toBe('ask');
+		expect(settings.vocabularyScheduler).toBe('sm2');
+		expect(normalizeSettings({ vocabularyScheduler: 'fsrs-5' }).vocabularyScheduler).toBe('fsrs-5');
 	});
 
 	it('preserves valid custom settings and removes duplicate ids', () => {
